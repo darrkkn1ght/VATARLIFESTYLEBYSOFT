@@ -31,6 +31,7 @@ import { AboutPage } from '@/pages/public/AboutPage';
 import { CompetitionsPage } from '@/pages/public/CompetitionsPage';
 import { ContactPage } from '@/pages/public/ContactPage';
 import { HomePage } from '@/pages/public/HomePage';
+import { HowItWorksPage } from '@/pages/public/HowItWorksPage';
 import { LeaderboardPage } from '@/pages/public/LeaderboardPage';
 import { LoginPage } from '@/pages/public/LoginPage';
 import { MarketplacePage } from '@/pages/public/MarketplacePage';
@@ -80,6 +81,7 @@ export const router = createBrowserRouter([
           { path: ROUTES.competitions, element: <CompetitionsPage /> },
           { path: ROUTES.leaderboard, element: <LeaderboardPage /> },
           { path: ROUTES.marketplace, element: <MarketplacePage /> },
+          { path: ROUTES.howItWorks, element: <HowItWorksPage /> },
           { path: ROUTES.contact, element: <ContactPage /> },
         ],
       },

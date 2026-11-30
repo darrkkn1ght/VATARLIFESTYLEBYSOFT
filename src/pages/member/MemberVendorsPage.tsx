@@ -315,6 +315,9 @@ export function MemberVendorsPage() {
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
+              <Button to={ROUTES.howItWorks} variant="subtle" size="sm">
+                Seller Guide
+              </Button>
               <Button variant="subtle" size="sm" onClick={() => void loadAll()}>
                 <RefreshCw className="h-3.5 w-3.5" />
                 Refresh

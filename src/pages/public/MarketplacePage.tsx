@@ -297,6 +297,10 @@ export function MarketplacePage() {
                 Cart ({cartItems.length})
               </Button>
 
+              <Button to={ROUTES.howItWorks} variant="subtle" size="sm">
+                How It Works
+              </Button>
+
               <Button
                 variant="subtle"
                 size="sm"

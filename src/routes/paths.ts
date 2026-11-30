@@ -6,6 +6,7 @@ export const ROUTES = {
   competitions: '/competitions',
   leaderboard: '/leaderboard',
   marketplace: '/marketplace',
+  howItWorks: '/how-it-works',
   contact: '/contact',
 
   // Authentication & Approval Status
