@@ -37,5 +37,6 @@ export const ROUTES = {
   adminCompetitions: '/admin/competitions',
   adminLeaderboard: '/admin/leaderboard',
   adminMarketplace: '/admin/marketplace',
+  adminReviews: '/admin/reviews',
   adminAnnouncements: '/admin/announcements',
 } as const;

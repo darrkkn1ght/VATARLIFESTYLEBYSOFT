@@ -451,8 +451,11 @@ export type PublicReviewRow = {
   vip_tier: string | null;
   rating: number;
   comment: string;
+  is_featured?: boolean;
   created_at: string;
   updated_at: string;
+  total_visible_count?: number;
+  overall_avg_rating?: number;
 };
 
 export type SiteReviewRecord = {
@@ -461,7 +464,33 @@ export type SiteReviewRecord = {
   rating: number;
   comment: string;
   is_visible: boolean;
+  is_featured?: boolean;
+  hidden_by_admin?: boolean;
   created_at: string;
+  updated_at: string;
+};
+
+export type AdminReviewRow = {
+  id: string;
+  user_id: string;
+  username: string;
+  full_name: string;
+  vip_tier: string | null;
+  rating: number;
+  comment: string;
+  is_visible: boolean;
+  is_featured: boolean;
+  created_at: string;
+  updated_at: string;
+};
+
+export type SiteReviewDisplayMode = 'all_visible' | 'featured_only';
+
+export type SiteReviewSettingsRecord = {
+  id: number;
+  display_mode: SiteReviewDisplayMode;
+  max_display_count: number;
+  updated_by: string | null;
   updated_at: string;
 };
 
@@ -496,6 +525,8 @@ export type OrderChatMessageRecord = {
   id: string;
   order_id: string;
   sender_id: string;
+  buyer_id?: string | null;
+  seller_id?: string | null;
   sender_role: 'buyer' | 'seller' | 'admin';
   body: string;
   created_at: string;
@@ -503,6 +534,43 @@ export type OrderChatMessageRecord = {
 
 export type OrderChatMessageRow = OrderChatMessageRecord & {
   sender_username: string;
+};
+
+export type UserNotificationType =
+  | 'chat_message'
+  | 'order_placed'
+  | 'order_status'
+  | 'listing_moderated'
+  | 'listing_comment'
+  | 'money_pack'
+  | 'system';
+
+export type UserNotificationRow = {
+  id: string;
+  type: UserNotificationType;
+  title: string;
+  body: string;
+  link_path: string;
+  order_id: string | null;
+  listing_id: string | null;
+  read_at: string | null;
+  created_at: string;
+};
+
+export type UnreadCountsSummary = {
+  unread_notifications: number;
+  unread_order_chats: number;
+  unread_purchase_chats: number;
+  unread_sales_chats: number;
+};
+
+export type OrderChatSummaryRow = {
+  order_id: string;
+  unread_count: number;
+  total_messages: number;
+  last_message_body: string | null;
+  last_message_sender: string;
+  last_message_at: string | null;
 };
 
 export type Database = {
@@ -764,6 +832,12 @@ export type Database = {
         Update: never;
         Relationships: [];
       };
+      site_review_settings: {
+        Row: SiteReviewSettingsRecord;
+        Insert: never;
+        Update: never;
+        Relationships: [];
+      };
     };
     Views: Record<string, never>;
     Functions: {
@@ -1021,6 +1095,29 @@ export type Database = {
         Args: { p_rating: number; p_comment: string };
         Returns: SiteReviewRecord;
       };
+      admin_get_all_reviews: {
+        Args: Record<string, never>;
+        Returns: AdminReviewRow[];
+      };
+      admin_moderate_review: {
+        Args: {
+          p_review_id: string;
+          p_is_visible?: boolean | null;
+          p_is_featured?: boolean | null;
+        };
+        Returns: SiteReviewRecord;
+      };
+      admin_delete_review: {
+        Args: { p_review_id: string };
+        Returns: boolean;
+      };
+      admin_update_review_settings: {
+        Args: {
+          p_display_mode: SiteReviewDisplayMode;
+          p_max_display_count: number;
+        };
+        Returns: SiteReviewSettingsRecord;
+      };
       log_treasury_activity: {
         Args: {
           p_mode: string;
@@ -1062,6 +1159,26 @@ export type Database = {
       send_order_chat_message: {
         Args: { p_order_id: string; p_body: string };
         Returns: OrderChatMessageRecord;
+      };
+      get_my_notifications: {
+        Args: { p_limit?: number };
+        Returns: UserNotificationRow[];
+      };
+      get_my_unread_counts: {
+        Args: Record<string, never>;
+        Returns: UnreadCountsSummary;
+      };
+      get_my_order_chat_summaries: {
+        Args: Record<string, never>;
+        Returns: OrderChatSummaryRow[];
+      };
+      mark_notification_read: {
+        Args: { p_notification_id?: string | null };
+        Returns: boolean;
+      };
+      mark_order_chat_read: {
+        Args: { p_order_id: string };
+        Returns: boolean;
       };
     };
     Enums: Record<string, never>;

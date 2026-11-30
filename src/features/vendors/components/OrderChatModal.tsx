@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
-import { Loader2, MessageSquare, Send, ShieldAlert, X } from 'lucide-react';
+import { BellRing, Loader2, MessageSquare, Send, ShieldAlert, X } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { useAuth } from '@/features/auth/hooks/useAuth';
+import { markOrderChatRead } from '@/features/notifications/services/notificationService';
 import {
   fetchOrderChatMessages,
   sendOrderChatMessage,
@@ -23,34 +24,61 @@ interface OrderChatModalProps {
 }
 
 export function OrderChatModal({ chat, onClose }: OrderChatModalProps) {
-  const { user } = useAuth();
+  const { user, profile, isAdmin } = useAuth();
   const [messages, setMessages] = useState<OrderChatMessageRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [sending, setSending] = useState(false);
   const [draft, setDraft] = useState('');
   const [error, setError] = useState<string | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
+  const prevCountRef = useRef(0);
 
-  const loadMessages = useCallback(async () => {
-    if (!chat) return;
-    const res = await fetchOrderChatMessages(chat.orderId);
-    if (res.error) {
-      setError(res.error);
-    } else {
-      setMessages(res.messages);
-    }
-    setLoading(false);
-  }, [chat]);
+  const loadMessages = useCallback(
+    async (markRead = false) => {
+      if (!chat) return;
+      const res = await fetchOrderChatMessages(chat.orderId);
+      if (res.error) {
+        setError(res.error);
+      } else {
+        setMessages(res.messages);
+        if (markRead || res.messages.length > prevCountRef.current) {
+          void markOrderChatRead(chat.orderId);
+        }
+        prevCountRef.current = res.messages.length;
+      }
+      setLoading(false);
+    },
+    [chat],
+  );
 
   useEffect(() => {
-    if (!chat) return;
+    const win = window as unknown as { __vatarActiveChatOrderId?: string | null };
+    if (!chat) {
+      win.__vatarActiveChatOrderId = null;
+      prevCountRef.current = 0;
+      return;
+    }
+
+    win.__vatarActiveChatOrderId = chat.orderId;
     setLoading(true);
     setError(null);
-    void loadMessages();
+    void loadMessages(true);
+
     const unsubscribe = subscribeToOrderChat(chat.orderId, () => {
-      void loadMessages();
+      void loadMessages(true);
     });
-    return unsubscribe;
+
+    // Reliable 3.5s fallback sync while modal is open so mobile Safari / in-app WebViews
+    // always receive incoming messages even if WebSockets pause
+    const pollTimer = window.setInterval(() => {
+      void loadMessages(false);
+    }, 3500);
+
+    return () => {
+      win.__vatarActiveChatOrderId = null;
+      unsubscribe();
+      window.clearInterval(pollTimer);
+    };
   }, [chat, loadMessages]);
 
   useEffect(() => {
@@ -61,17 +89,33 @@ export function OrderChatModal({ chat, onClose }: OrderChatModalProps) {
 
   const handleSend = async (e: FormEvent) => {
     e.preventDefault();
-    if (!draft.trim()) return;
+    const cleanText = draft.trim();
+    if (!cleanText || sending) return;
+
     setSending(true);
     setError(null);
-    const res = await sendOrderChatMessage(chat.orderId, draft);
+    const res = await sendOrderChatMessage(chat.orderId, cleanText);
     setSending(false);
-    if (res.error) {
-      setError(res.error);
+
+    if (res.error || !res.message) {
+      setError(
+        res.error ||
+          'Could not send message. Make sure database migration 0015 has been executed in Supabase.',
+      );
       return;
     }
+
+    const appended: OrderChatMessageRow = {
+      ...res.message,
+      sender_username: profile?.username || (isAdmin ? 'admin' : 'you'),
+    };
+
     setDraft('');
-    await loadMessages();
+    setMessages((prev) =>
+      prev.some((m) => m.id === appended.id) ? prev : [...prev, appended],
+    );
+    prevCountRef.current += 1;
+    void loadMessages(true);
   };
 
   return (
@@ -92,6 +136,10 @@ export function OrderChatModal({ chat, onClose }: OrderChatModalProps) {
             <p className="flex items-center gap-1.5 font-heading text-[0.65rem] tracking-[0.2em] text-brand-gold uppercase">
               <MessageSquare className="h-3.5 w-3.5" />
               Live Order Chat &bull; {chat.counterpartyLabel}
+              <span className="ml-1 inline-flex items-center gap-1 rounded-full border border-emerald-500/40 bg-emerald-500/15 px-1.5 py-0.5 text-[9px] text-emerald-300">
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                LIVE
+              </span>
             </p>
             <h3 className="mt-1 truncate font-heading text-base text-brand-white">
               {chat.orderTitle} ({chat.agreedPriceLabel})
@@ -107,12 +155,21 @@ export function OrderChatModal({ chat, onClose }: OrderChatModalProps) {
           </button>
         </div>
 
-        {/* Safety Strip */}
-        <div className="flex items-center gap-2 border-b hairline-border bg-brand-black/60 px-4 py-2 text-[11px] text-brand-muted">
-          <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-brand-gold" />
-          <span>
-            Never share passwords, PINs, or 2FA codes. Chat is visible to VATAR Admins if disputed.
-          </span>
+        {/* Delivery & Safety Strip */}
+        <div className="space-y-1 border-b hairline-border bg-brand-black/60 px-4 py-2 text-[11px] text-brand-muted">
+          <div className="flex items-center gap-2 text-brand-cream/90">
+            <BellRing className="h-3.5 w-3.5 shrink-0 text-brand-gold" />
+            <span>
+              Every message notifies {chat.counterpartyLabel} instantly via the Bell icon &amp;{' '}
+              <strong className="text-brand-gold">My Orders</strong> inbox.
+            </span>
+          </div>
+          <div className="flex items-center gap-2">
+            <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-brand-gold/80" />
+            <span>
+              Never share passwords, PINs, or 2FA codes. Visible to VATAR Admins if disputed.
+            </span>
+          </div>
         </div>
 
         {/* Messages Feed */}
@@ -124,7 +181,8 @@ export function OrderChatModal({ chat, onClose }: OrderChatModalProps) {
             </div>
           ) : messages.length === 0 ? (
             <div className="py-10 text-center text-xs text-brand-muted">
-              No messages yet. Say hello to coordinate payment and delivery right inside VATAR!
+              No messages yet. Type below to message {chat.counterpartyLabel} — they get a live
+              alert immediately!
             </div>
           ) : (
             messages.map((m) => {
@@ -134,7 +192,7 @@ export function OrderChatModal({ chat, onClose }: OrderChatModalProps) {
                 <div
                   key={m.id}
                   className={cn(
-                    'flex flex-col max-w-[85%]',
+                    'flex max-w-[85%] flex-col',
                     isMine ? 'ml-auto items-end' : 'mr-auto items-start',
                   )}
                 >
@@ -185,7 +243,7 @@ export function OrderChatModal({ chat, onClose }: OrderChatModalProps) {
             maxLength={1000}
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
-            placeholder="Type message to vendor / buyer..."
+            placeholder={`Message ${chat.counterpartyLabel}...`}
             className="flex-1 border hairline-border bg-brand-charcoal px-3.5 py-2 text-xs text-brand-white placeholder:text-brand-muted/60 focus:border-brand-gold focus:outline-none"
           />
           <Button type="submit" variant="primary" size="sm" disabled={sending || !draft.trim()}>

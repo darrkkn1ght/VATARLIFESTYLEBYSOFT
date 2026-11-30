@@ -14,6 +14,7 @@ import { AdminLeaderboardPage } from '@/pages/admin/AdminLeaderboardPage';
 import { AdminMarketplacePage } from '@/pages/admin/AdminMarketplacePage';
 import { AdminMembersPage } from '@/pages/admin/AdminMembersPage';
 import { AdminOverviewPage } from '@/pages/admin/AdminOverviewPage';
+import { AdminReviewsPage } from '@/pages/admin/AdminReviewsPage';
 import { MemberAchievementsPage } from '@/pages/member/MemberAchievementsPage';
 import { MemberActivityPage } from '@/pages/member/MemberActivityPage';
 import { MemberAnnouncementsPage } from '@/pages/member/MemberAnnouncementsPage';
@@ -64,6 +65,7 @@ const ADMIN_NAV_ITEMS: readonly NavItem[] = [
   { label: 'Competitions', to: ROUTES.adminCompetitions },
   { label: 'Leaderboard', to: ROUTES.adminLeaderboard },
   { label: 'Marketplace', to: ROUTES.adminMarketplace },
+  { label: 'Reviews', to: ROUTES.adminReviews },
   { label: 'Announcements', to: ROUTES.adminAnnouncements },
 ];
 
@@ -150,6 +152,7 @@ export const router = createBrowserRouter([
               { path: ROUTES.adminCompetitions, element: <AdminCompetitionsPage /> },
               { path: ROUTES.adminLeaderboard, element: <AdminLeaderboardPage /> },
               { path: ROUTES.adminMarketplace, element: <AdminMarketplacePage /> },
+              { path: ROUTES.adminReviews, element: <AdminReviewsPage /> },
               { path: ROUTES.adminAnnouncements, element: <AdminAnnouncementsPage /> },
             ],
           },

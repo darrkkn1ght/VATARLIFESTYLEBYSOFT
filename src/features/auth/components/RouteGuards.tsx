@@ -51,7 +51,8 @@ export function RequireAuth({ children }: GuardProps) {
 }
 
 export function RequireApprovedMember({ children }: GuardProps) {
-  const { isLoading, isAuthenticated, isApprovedMember } = useAuth();
+  const { isLoading, isAuthenticated, isApprovedMember, isAdmin, membershipStatus } =
+    useAuth();
   const location = useLocation();
 
   if (isLoading) {
@@ -68,7 +69,10 @@ export function RequireApprovedMember({ children }: GuardProps) {
     );
   }
 
-  if (!isApprovedMember) {
+  const canAccessAsAdmin =
+    isAdmin && membershipStatus !== 'suspended' && membershipStatus !== 'rejected';
+
+  if (!isApprovedMember && !canAccessAsAdmin) {
     return <Navigate to={ROUTES.membershipStatus} replace />;
   }
 

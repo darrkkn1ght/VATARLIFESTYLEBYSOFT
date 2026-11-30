@@ -7,6 +7,7 @@ import {
   Clock,
   Loader2,
   MessageSquare,
+  Plus,
   Receipt,
   RefreshCw,
   ShieldAlert,
@@ -34,23 +35,28 @@ import {
   OrderStatusBadge,
 } from '@/features/marketplace/components/MarketplaceBadges';
 import { AdminMoneyPacksPanel } from '@/features/marketplace/components/AdminMoneyPacksPanel';
+import { ListingFormModal } from '@/features/marketplace/components/ListingFormModal';
 import {
+  createListing,
   fetchAdminMarketplaceOversight,
   fetchOrderEvents,
   formatGameFundsShort,
   moderateListing,
   resolveAdminDispute,
 } from '@/features/marketplace/services/marketplaceService';
+import { fetchMyOrderChatSummaries } from '@/features/notifications/services/notificationService';
 import {
   DISPUTE_REASON_LABELS,
   MARKETPLACE_CATEGORY_LABELS,
   type AdminDisputeView,
   type AdminOrderView,
+  type ListingFormValues,
 } from '@/features/marketplace/types/marketplace.types';
 import type {
   MarketplaceListingWithSellerRow,
   MarketplaceModerationStatus,
   MarketplaceOrderEventRecord,
+  OrderChatSummaryRow,
 } from '@/lib/supabase/database.types';
 import { cn } from '@/lib/utilities/cn';
 
@@ -112,10 +118,14 @@ export function AdminMarketplacePage() {
   const [resolutionNote, setResolutionNote] = useState('');
   const [isResolving, setIsResolving] = useState(false);
 
-  // Order event inspector
+  // Order event inspector & admin listing creator
   const [expandedOrderId, setExpandedOrderId] = useState<string | null>(null);
   const [activeReceipt, setActiveReceipt] = useState<TransferReceiptData | null>(null);
   const [activeChat, setActiveChat] = useState<OrderChatContext | null>(null);
+  const [chatSummaries, setChatSummaries] = useState<Record<string, OrderChatSummaryRow>>({});
+  const [createModalOpen, setCreateModalOpen] = useState(false);
+  const [creatingListing, setCreatingListing] = useState(false);
+  const [createListingError, setCreateListingError] = useState<string | null>(null);
   const [orderEvents, setOrderEvents] = useState<
     Record<string, MarketplaceOrderEventRecord[]>
   >({});
@@ -125,13 +135,19 @@ export function AdminMarketplacePage() {
     else setIsRefreshing(true);
     setError(null);
 
-    const res = await fetchAdminMarketplaceOversight();
+    const [res, summariesRes] = await Promise.all([
+      fetchAdminMarketplaceOversight(),
+      fetchMyOrderChatSummaries(),
+    ]);
     if (res.error) {
       setError(res.error);
     } else {
       setListings(res.listings);
       setDisputes(res.disputes);
       setOrders(res.orders);
+    }
+    if (!summariesRes.error) {
+      setChatSummaries(summariesRes.summaries);
     }
 
     setIsLoading(false);
@@ -140,6 +156,11 @@ export function AdminMarketplacePage() {
 
   useEffect(() => {
     void loadData(true);
+    const sync = () => {
+      void loadData(false);
+    };
+    window.addEventListener('vatar:notifications-updated', sync);
+    return () => window.removeEventListener('vatar:notifications-updated', sync);
   }, [loadData]);
 
   const filteredListings = useMemo(() => {
@@ -163,6 +184,28 @@ export function AdminMarketplacePage() {
   const pendingListingsCount = listings.filter(
     (l) => l.moderation_status === 'pending',
   ).length;
+  const totalUnreadAdminOrderChats = useMemo(
+    () =>
+      Object.values(chatSummaries).reduce(
+        (sum, s) => sum + (s.unread_count ?? 0),
+        0,
+      ),
+    [chatSummaries],
+  );
+
+  const handleCreateAdminListing = async (values: ListingFormValues) => {
+    setCreateListingError(null);
+    setCreatingListing(true);
+    const res = await createListing(values);
+    setCreatingListing(false);
+    if (res.error) {
+      setCreateListingError(res.error);
+      return;
+    }
+    setCreateModalOpen(false);
+    setFeedback('Your product listing is published live on the Marketplace immediately!');
+    await loadData(false);
+  };
 
   const handleConfirmModeration = async (event: FormEvent) => {
     event.preventDefault();
@@ -247,18 +290,31 @@ export function AdminMarketplacePage() {
               Admin Marketplace
             </h1>
 
-            <Button
-              variant="subtle"
-              size="sm"
-              onClick={() => void loadData(false)}
-              disabled={isLoading || isRefreshing}
-            >
-              <RefreshCw
-                className={`h-3.5 w-3.5 ${isRefreshing ? 'animate-spin' : ''}`}
-                aria-hidden="true"
-              />
-              Refresh
-            </Button>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                variant="primary"
+                size="sm"
+                onClick={() => {
+                  setCreateListingError(null);
+                  setCreateModalOpen(true);
+                }}
+              >
+                <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                Create Listing
+              </Button>
+              <Button
+                variant="subtle"
+                size="sm"
+                onClick={() => void loadData(false)}
+                disabled={isLoading || isRefreshing}
+              >
+                <RefreshCw
+                  className={`h-3.5 w-3.5 ${isRefreshing ? 'animate-spin' : ''}`}
+                  aria-hidden="true"
+                />
+                Refresh
+              </Button>
+            </div>
           </div>
         </PageContainer>
       </section>
@@ -347,13 +403,25 @@ export function AdminMarketplacePage() {
             type="button"
             onClick={() => setActiveTab('orders')}
             className={cn(
-              'cursor-pointer border px-4 py-2.5 font-heading text-xs tracking-[0.18em] uppercase',
+              'inline-flex cursor-pointer items-center gap-2 border px-4 py-2.5 font-heading text-xs tracking-[0.18em] uppercase',
               activeTab === 'orders'
                 ? 'border-brand-gold bg-brand-gold text-brand-black'
                 : 'hairline-border bg-brand-charcoal text-brand-muted hover:text-brand-white',
             )}
           >
-            Orders ({orders.length})
+            <span>Orders ({orders.length})</span>
+            {totalUnreadAdminOrderChats > 0 && (
+              <span
+                className={cn(
+                  'inline-flex items-center px-1.5 py-0.5 font-heading text-[10px] font-bold',
+                  activeTab === 'orders'
+                    ? 'bg-brand-black text-brand-gold'
+                    : 'bg-brand-gold text-brand-black',
+                )}
+              >
+                {totalUnreadAdminOrderChats} New Msg
+              </span>
+            )}
           </button>
         </div>
 
@@ -604,10 +672,15 @@ export function AdminMarketplacePage() {
                 {orders.map(({ order, listingTitle, buyerUsername, sellerUsername }) => {
                   const isExpanded = expandedOrderId === order.id;
                   const events = orderEvents[order.id] ?? [];
+                  const chatSummary = chatSummaries[order.id];
+                  const unreadInOrder = chatSummary?.unread_count ?? 0;
                   return (
                     <article
                       key={order.id}
-                      className="border hairline-border bg-brand-charcoal/60 p-5"
+                      className={cn(
+                        'border bg-brand-charcoal/60 p-5',
+                        unreadInOrder > 0 ? 'border-brand-gold/75' : 'hairline-border',
+                      )}
                     >
                       <div className="flex flex-wrap items-center justify-between gap-4">
                         <div>
@@ -628,6 +701,14 @@ export function AdminMarketplacePage() {
                             {order.agreed_price_currency}{' '}
                             {order.agreed_price_amount.toLocaleString()}
                           </p>
+                          {chatSummary?.last_message_body && (
+                            <p className="mt-2 border-l-2 border-brand-gold/60 pl-2.5 text-xs text-brand-cream">
+                              <span className="font-heading text-[10px] tracking-[0.12em] text-brand-gold uppercase">
+                                @{chatSummary.last_message_sender}:
+                              </span>{' '}
+                              {chatSummary.last_message_body}
+                            </p>
+                          )}
                         </div>
 
                         <div className="flex flex-wrap items-center gap-2">
@@ -644,7 +725,7 @@ export function AdminMarketplacePage() {
                             }
                           >
                             <MessageSquare className="h-3.5 w-3.5" />
-                            Chat
+                            {unreadInOrder > 0 ? `Chat (${unreadInOrder} New)` : 'Chat'}
                           </Button>
                           <Button
                             variant="secondary"
@@ -904,7 +985,21 @@ export function AdminMarketplacePage() {
         receipt={activeReceipt}
         onClose={() => setActiveReceipt(null)}
       />
-      <OrderChatModal chat={activeChat} onClose={() => setActiveChat(null)} />
+      <OrderChatModal
+        chat={activeChat}
+        onClose={() => {
+          setActiveChat(null);
+          void loadData(false);
+        }}
+      />
+      <ListingFormModal
+        isOpen={createModalOpen}
+        editingListing={null}
+        isSubmitting={creatingListing}
+        error={createListingError}
+        onClose={() => setCreateModalOpen(false)}
+        onSubmit={handleCreateAdminListing}
+      />
     </div>
   );
 }

@@ -5,6 +5,8 @@ import { PageContainer } from '@/components/layout/PageContainer';
 import { fetchUnreadAnnouncementsCount } from '@/features/announcements/services/announcementService';
 import { useAuth } from '@/features/auth/hooks/useAuth';
 import { fetchPendingMoneyPackCount } from '@/features/marketplace/services/moneyPackService';
+import { NotificationBell } from '@/features/notifications/components/NotificationBell';
+import { fetchMyUnreadCounts } from '@/features/notifications/services/notificationService';
 import { useBroadcastSitePresence } from '@/hooks/useSitePresence';
 import { cn } from '@/lib/utilities/cn';
 import { ROUTES } from '@/routes/paths';
@@ -21,6 +23,7 @@ export function PortalLayout({ sectionLabel, navItems }: PortalLayoutProps) {
   const navigate = useNavigate();
   const [unreadAnnouncements, setUnreadAnnouncements] = useState(0);
   const [pendingMoneyPacks, setPendingMoneyPacks] = useState(0);
+  const [unreadOrderChats, setUnreadOrderChats] = useState(0);
 
   // Keep private portal routes out of search engine indexing (protects domain reputation)
   useEffect(() => {
@@ -91,6 +94,31 @@ export function PortalLayout({ sectionLabel, navItems }: PortalLayoutProps) {
     };
   }, [isAuthenticated, isAdmin, hasAdminMarketplaceLink]);
 
+  useEffect(() => {
+    if (!isAuthenticated) {
+      setUnreadOrderChats(0);
+      return;
+    }
+
+    let active = true;
+    const loadChatCounts = () => {
+      void fetchMyUnreadCounts().then((res) => {
+        if (active && !res.error) {
+          setUnreadOrderChats(res.counts.unread_order_chats);
+        }
+      });
+    };
+
+    loadChatCounts();
+    const timer = window.setInterval(loadChatCounts, 12_000);
+    window.addEventListener('vatar:notifications-updated', loadChatCounts);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      window.removeEventListener('vatar:notifications-updated', loadChatCounts);
+    };
+  }, [isAuthenticated]);
+
   const handleSignOut = async () => {
     await signOut();
     navigate(ROUTES.login, { replace: true });
@@ -115,7 +143,8 @@ export function PortalLayout({ sectionLabel, navItems }: PortalLayoutProps) {
             </span>
           </div>
 
-          <div className="flex items-center gap-5">
+          <div className="flex items-center gap-4 sm:gap-5">
+            <NotificationBell />
             {profile?.username && (
               <span className="hidden font-body text-xs text-brand-cream/80 md:inline">
                 @{profile.username}
@@ -152,9 +181,13 @@ export function PortalLayout({ sectionLabel, navItems }: PortalLayoutProps) {
                   const showUnread =
                     item.to === ROUTES.dashboardAnnouncements &&
                     unreadAnnouncements > 0;
+                  const showUnreadChats =
+                    item.to === ROUTES.dashboardMarketplaceOrders &&
+                    unreadOrderChats > 0;
+                  const adminBadgeCount = pendingMoneyPacks + unreadOrderChats;
                   const showPendingPacks =
                     item.to === ROUTES.adminMarketplace &&
-                    pendingMoneyPacks > 0;
+                    adminBadgeCount > 0;
                   return (
                     <NavLink
                       key={item.to}
@@ -175,12 +208,20 @@ export function PortalLayout({ sectionLabel, navItems }: PortalLayoutProps) {
                           {unreadAnnouncements}
                         </span>
                       )}
-                      {showPendingPacks && (
+                      {showUnreadChats && (
                         <span
-                          title={`${pendingMoneyPacks} pending money pack order(s)`}
+                          title={`${unreadOrderChats} unread order chat message(s)`}
                           className="inline-flex h-4 min-w-4 items-center justify-center bg-brand-gold px-1 font-heading text-[0.62rem] font-semibold text-brand-black"
                         >
-                          {pendingMoneyPacks}
+                          {unreadOrderChats}
+                        </span>
+                      )}
+                      {showPendingPacks && (
+                        <span
+                          title={`${adminBadgeCount} pending order(s) / unread chat(s)`}
+                          className="inline-flex h-4 min-w-4 items-center justify-center bg-brand-gold px-1 font-heading text-[0.62rem] font-semibold text-brand-black"
+                        >
+                          {adminBadgeCount}
                         </span>
                       )}
                     </NavLink>

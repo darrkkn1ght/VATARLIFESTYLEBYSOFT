@@ -5,6 +5,7 @@ import { LogOut, Menu, X } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { PageContainer } from '@/components/layout/PageContainer';
 import { useAuth } from '@/features/auth/hooks/useAuth';
+import { NotificationBell } from '@/features/notifications/components/NotificationBell';
 import { cn } from '@/lib/utilities/cn';
 import { ROUTES } from '@/routes/paths';
 import type { NavItem } from '@/types/navigation';
@@ -117,6 +118,7 @@ export function Navbar() {
         <div className="hidden items-center gap-3 xl:flex">
           {isAuthenticated ? (
             <>
+              <NotificationBell />
               <Button to={accountDestination} variant="primary" size="sm">
                 {accountLabel}
               </Button>
@@ -139,9 +141,12 @@ export function Navbar() {
 
         <div className="flex items-center gap-2 xl:hidden">
           {isAuthenticated && (
-            <Button to={accountDestination} variant="primary" size="sm">
-              {accountLabel}
-            </Button>
+            <>
+              <NotificationBell />
+              <Button to={accountDestination} variant="primary" size="sm">
+                {accountLabel}
+              </Button>
+            </>
           )}
           <button
             type="button"

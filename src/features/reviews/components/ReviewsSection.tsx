@@ -1,5 +1,13 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
-import { CheckCircle2, Crown, Loader2, MessageSquarePlus, Star } from 'lucide-react';
+import {
+  CheckCircle2,
+  Crown,
+  Loader2,
+  MessageSquarePlus,
+  SlidersHorizontal,
+  Sparkles,
+  Star,
+} from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { useAuth } from '@/features/auth/hooks/useAuth';
 import {
@@ -7,10 +15,11 @@ import {
   submitSiteReview,
 } from '@/features/reviews/services/reviewService';
 import type { PublicReviewRow } from '@/lib/supabase/database.types';
+import { cn } from '@/lib/utilities/cn';
 import { ROUTES } from '@/routes/paths';
 
 export function ReviewsSection() {
-  const { user, isApprovedMember } = useAuth();
+  const { user, isApprovedMember, isAdmin } = useAuth();
 
   const [reviews, setReviews] = useState<PublicReviewRow[]>([]);
   const [loading, setLoading] = useState(true);
@@ -43,6 +52,16 @@ export function ReviewsSection() {
 
   const stats = useMemo(() => {
     if (reviews.length === 0) return { avg: 5.0, count: 0 };
+    const first = reviews[0];
+    if (
+      typeof first.overall_avg_rating === 'number' &&
+      typeof first.total_visible_count === 'number'
+    ) {
+      return {
+        avg: first.overall_avg_rating,
+        count: first.total_visible_count,
+      };
+    }
     const total = reviews.reduce((sum, r) => sum + r.rating, 0);
     return { avg: total / reviews.length, count: reviews.length };
   }, [reviews]);
@@ -109,20 +128,28 @@ export function ReviewsSection() {
           </div>
         </div>
 
-        {isApprovedMember ? (
-          <Button
-            variant="primary"
-            size="sm"
-            onClick={() => setShowForm((prev) => !prev)}
-          >
-            <MessageSquarePlus className="h-3.5 w-3.5" />
-            {myExistingReview ? 'Edit My Review' : 'Write a Review'}
-          </Button>
-        ) : (
-          <Button to={ROUTES.login} variant="secondary" size="sm">
-            Sign In to Review
-          </Button>
-        )}
+        <div className="flex flex-wrap items-center gap-2">
+          {isAdmin && (
+            <Button to={ROUTES.adminReviews} variant="secondary" size="sm">
+              <SlidersHorizontal className="h-3.5 w-3.5 text-brand-gold" />
+              Manage / Choose Reviews
+            </Button>
+          )}
+          {isApprovedMember || isAdmin ? (
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={() => setShowForm((prev) => !prev)}
+            >
+              <MessageSquarePlus className="h-3.5 w-3.5" />
+              {myExistingReview ? 'Edit My Review' : 'Write a Review'}
+            </Button>
+          ) : (
+            <Button to={ROUTES.login} variant="secondary" size="sm">
+              Sign In to Review
+            </Button>
+          )}
+        </div>
       </div>
 
       {feedback && (
@@ -139,7 +166,7 @@ export function ReviewsSection() {
       )}
 
       {/* Review Submission Form */}
-      {showForm && isApprovedMember && (
+      {showForm && (isApprovedMember || isAdmin) && (
         <form
           onSubmit={(e) => void handleSubmit(e)}
           className="mt-4 space-y-3 border border-brand-gold/40 bg-brand-black/80 p-4"
@@ -223,10 +250,13 @@ export function ReviewsSection() {
         </p>
       ) : (
         <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {reviews.slice(0, 9).map((rev) => (
+          {reviews.map((rev) => (
             <article
               key={rev.id}
-              className="flex flex-col justify-between border hairline-border bg-brand-black/70 p-4"
+              className={cn(
+                'flex flex-col justify-between border bg-brand-black/70 p-4',
+                rev.is_featured ? 'border-brand-gold/65' : 'hairline-border',
+              )}
             >
               <div>
                 <div className="flex items-center justify-between gap-2">
@@ -242,12 +272,20 @@ export function ReviewsSection() {
                       />
                     ))}
                   </div>
-                  {rev.vip_tier && (
-                    <span className="inline-flex items-center gap-1 border border-brand-gold/40 bg-brand-gold/10 px-1.5 py-0.5 font-heading text-[9px] tracking-[0.14em] text-brand-gold uppercase">
-                      <Crown className="h-2.5 w-2.5" />
-                      {rev.vip_tier}
-                    </span>
-                  )}
+                  <div className="flex items-center gap-1.5">
+                    {rev.is_featured && (
+                      <span className="inline-flex items-center gap-1 border border-brand-gold/55 bg-brand-gold/15 px-1.5 py-0.5 font-heading text-[9px] tracking-[0.14em] text-brand-gold uppercase">
+                        <Sparkles className="h-2.5 w-2.5" />
+                        Featured
+                      </span>
+                    )}
+                    {rev.vip_tier && (
+                      <span className="inline-flex items-center gap-1 border border-brand-gold/40 bg-brand-gold/10 px-1.5 py-0.5 font-heading text-[9px] tracking-[0.14em] text-brand-gold uppercase">
+                        <Crown className="h-2.5 w-2.5" />
+                        {rev.vip_tier}
+                      </span>
+                    )}
+                  </div>
                 </div>
                 <p className="mt-2.5 font-body text-xs leading-relaxed text-brand-cream/90">
                   &ldquo;{rev.comment}&rdquo;

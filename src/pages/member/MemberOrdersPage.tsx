@@ -13,7 +13,7 @@ import {
   Send,
   X,
 } from 'lucide-react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { PageContainer } from '@/components/layout/PageContainer';
 import { EmptyState } from '@/components/shared/EmptyState';
 import {
@@ -21,6 +21,7 @@ import {
   type TransferReceiptData,
 } from '@/components/shared/TransferReceiptModal';
 import { Button } from '@/components/ui/Button';
+import { fetchMyOrderChatSummaries } from '@/features/notifications/services/notificationService';
 import {
   OrderChatModal,
   type OrderChatContext,
@@ -40,6 +41,7 @@ import type {
   MarketplaceOrderEventRecord,
   MarketplaceOrderStatus,
   MyMarketplaceOrderRow,
+  OrderChatSummaryRow,
 } from '@/lib/supabase/database.types';
 import { cn } from '@/lib/utilities/cn';
 import { ROUTES } from '@/routes/paths';
@@ -66,8 +68,18 @@ function formatDateTime(iso: string | null): string {
 
 export function MemberOrdersPage() {
   const { user } = useAuth();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [orders, setOrders] = useState<MyMarketplaceOrderRow[]>([]);
-  const [activeTab, setActiveTab] = useState<'purchases' | 'sales'>('purchases');
+  const [chatSummaries, setChatSummaries] = useState<Record<string, OrderChatSummaryRow>>({});
+  const [activeTab, setActiveTab] = useState<'purchases' | 'sales'>(() =>
+    searchParams.get('tab') === 'sales' ? 'sales' : 'purchases',
+  );
+  const [hasUserSwitchedTab, setHasUserSwitchedTab] = useState(
+    Boolean(searchParams.get('tab')),
+  );
+  const [highlightedOrderId, setHighlightedOrderId] = useState<string | null>(
+    searchParams.get('order'),
+  );
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -105,9 +117,16 @@ export function MemberOrdersPage() {
     else setIsRefreshing(true);
     setError(null);
 
-    const res = await fetchMyOrders();
-    if (res.error) setError(res.error);
-    else setOrders(res.orders);
+    const [ordersRes, summariesRes] = await Promise.all([
+      fetchMyOrders(),
+      fetchMyOrderChatSummaries(),
+    ]);
+    if (ordersRes.error) setError(ordersRes.error);
+    else setOrders(ordersRes.orders);
+
+    if (!summariesRes.error) {
+      setChatSummaries(summariesRes.summaries);
+    }
 
     setIsLoading(false);
     setIsRefreshing(false);
@@ -115,6 +134,15 @@ export function MemberOrdersPage() {
 
   useEffect(() => {
     void loadOrders(true);
+    const sync = () => {
+      void loadOrders(false);
+    };
+    const poll = window.setInterval(sync, 9000);
+    window.addEventListener('vatar:notifications-updated', sync);
+    return () => {
+      window.clearInterval(poll);
+      window.removeEventListener('vatar:notifications-updated', sync);
+    };
   }, [loadOrders]);
 
   const purchases = useMemo(
@@ -126,6 +154,76 @@ export function MemberOrdersPage() {
     () => orders.filter((o) => o.seller_id === user?.id),
     [orders, user?.id],
   );
+
+  const unreadPurchaseChats = useMemo(
+    () =>
+      purchases.reduce(
+        (sum, o) => sum + (chatSummaries[o.id]?.unread_count ?? 0),
+        0,
+      ),
+    [chatSummaries, purchases],
+  );
+
+  const unreadSalesChats = useMemo(
+    () =>
+      sales.reduce((sum, o) => sum + (chatSummaries[o.id]?.unread_count ?? 0), 0),
+    [chatSummaries, sales],
+  );
+
+  // Auto-select Sales tab when Seller has incoming orders/unread sales chats and hasn't manually picked a tab
+  useEffect(() => {
+    if (isLoading || hasUserSwitchedTab) return;
+    if (
+      (purchases.length === 0 && sales.length > 0) ||
+      (unreadSalesChats > 0 && unreadPurchaseChats === 0)
+    ) {
+      setActiveTab('sales');
+    }
+  }, [
+    hasUserSwitchedTab,
+    isLoading,
+    purchases.length,
+    sales.length,
+    unreadPurchaseChats,
+    unreadSalesChats,
+  ]);
+
+  // Deep-link from Notification Bell / Live Toast (`?tab=sales&order=<id>&chat=1`)
+  useEffect(() => {
+    const targetOrderId = searchParams.get('order');
+    const targetTab = searchParams.get('tab');
+    const shouldOpenChat = searchParams.get('chat') === '1';
+
+    if (targetTab === 'sales' || targetTab === 'purchases') {
+      setActiveTab(targetTab);
+      setHasUserSwitchedTab(true);
+    }
+
+    if (!targetOrderId || orders.length === 0) return;
+
+    const found = orders.find((o) => o.id === targetOrderId);
+    if (!found) return;
+
+    const isBuyer = found.buyer_id === user?.id;
+    setActiveTab(isBuyer ? 'purchases' : 'sales');
+    setHasUserSwitchedTab(true);
+    setHighlightedOrderId(found.id);
+
+    if (shouldOpenChat) {
+      setActiveChat({
+        orderId: found.id,
+        orderTitle: found.listing_title,
+        counterpartyLabel: isBuyer
+          ? `Vendor @${found.seller_username}`
+          : `Buyer @${found.buyer_username}`,
+        agreedPriceLabel: `${found.agreed_price_currency} ${found.agreed_price_amount.toLocaleString()}`,
+      });
+    }
+
+    const cleaned = new URLSearchParams(searchParams);
+    cleaned.delete('chat');
+    setSearchParams(cleaned, { replace: true });
+  }, [orders, searchParams, setSearchParams, user?.id]);
 
   const displayedOrders = activeTab === 'purchases' ? purchases : sales;
 
@@ -287,30 +385,60 @@ export function MemberOrdersPage() {
         )}
 
         {/* Purchases / Sales Tabs */}
-        <div className="flex gap-2 border-b hairline-border pb-5">
+        <div className="flex flex-wrap gap-2 border-b hairline-border pb-5">
           <button
             type="button"
-            onClick={() => setActiveTab('purchases')}
+            onClick={() => {
+              setActiveTab('purchases');
+              setHasUserSwitchedTab(true);
+            }}
             className={cn(
-              'cursor-pointer border px-5 py-2.5 font-heading text-xs tracking-[0.18em] uppercase',
+              'inline-flex cursor-pointer items-center gap-2 border px-5 py-2.5 font-heading text-xs tracking-[0.18em] uppercase',
               activeTab === 'purchases'
                 ? 'border-brand-gold bg-brand-gold text-brand-black'
                 : 'hairline-border bg-brand-charcoal text-brand-muted hover:text-brand-white',
             )}
           >
-            Purchases ({purchases.length})
+            <span>My Purchases ({purchases.length})</span>
+            {unreadPurchaseChats > 0 && (
+              <span
+                className={cn(
+                  'inline-flex items-center px-1.5 py-0.5 font-heading text-[10px] font-bold',
+                  activeTab === 'purchases'
+                    ? 'bg-brand-black text-brand-gold'
+                    : 'bg-brand-gold text-brand-black',
+                )}
+              >
+                {unreadPurchaseChats} New Msg
+              </span>
+            )}
           </button>
           <button
             type="button"
-            onClick={() => setActiveTab('sales')}
+            onClick={() => {
+              setActiveTab('sales');
+              setHasUserSwitchedTab(true);
+            }}
             className={cn(
-              'cursor-pointer border px-5 py-2.5 font-heading text-xs tracking-[0.18em] uppercase',
+              'inline-flex cursor-pointer items-center gap-2 border px-5 py-2.5 font-heading text-xs tracking-[0.18em] uppercase',
               activeTab === 'sales'
                 ? 'border-brand-gold bg-brand-gold text-brand-black'
                 : 'hairline-border bg-brand-charcoal text-brand-muted hover:text-brand-white',
             )}
           >
-            Sales ({sales.length})
+            <span>Incoming Sales ({sales.length})</span>
+            {unreadSalesChats > 0 && (
+              <span
+                className={cn(
+                  'inline-flex items-center px-1.5 py-0.5 font-heading text-[10px] font-bold',
+                  activeTab === 'sales'
+                    ? 'bg-brand-black text-brand-gold'
+                    : 'bg-brand-gold text-brand-black',
+                )}
+              >
+                {unreadSalesChats} New Msg
+              </span>
+            )}
           </button>
         </div>
 
@@ -346,11 +474,18 @@ export function MemberOrdersPage() {
               const isBuyer = order.buyer_id === user?.id;
               const isExpanded = expandedOrderId === order.id;
               const events = eventsByOrder[order.id] ?? [];
+              const chatSummary = chatSummaries[order.id];
+              const unreadInOrder = chatSummary?.unread_count ?? 0;
 
               return (
                 <article
                   key={order.id}
-                  className="border hairline-border bg-brand-charcoal/65 p-6"
+                  className={cn(
+                    'border bg-brand-charcoal/65 p-6 transition-colors',
+                    unreadInOrder > 0 || highlightedOrderId === order.id
+                      ? 'border-brand-gold/75 shadow-lg'
+                      : 'hairline-border',
+                  )}
                 >
                   <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-start">
                     <div>
@@ -413,6 +548,37 @@ export function MemberOrdersPage() {
                           )}
                         </div>
                       )}
+                      {chatSummary?.last_message_body && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setActiveChat({
+                              orderId: order.id,
+                              orderTitle: order.listing_title,
+                              counterpartyLabel: isBuyer
+                                ? `Vendor @${order.seller_username}`
+                                : `Buyer @${order.buyer_username}`,
+                              agreedPriceLabel: `${order.agreed_price_currency} ${order.agreed_price_amount.toLocaleString()}`,
+                            })
+                          }
+                          className={cn(
+                            'mt-4 flex w-full max-w-xl cursor-pointer items-center justify-between gap-3 border px-3.5 py-2.5 text-left text-xs transition-colors',
+                            unreadInOrder > 0
+                              ? 'border-brand-gold bg-brand-gold/12 text-brand-white hover:bg-brand-gold/20'
+                              : 'hairline-border bg-brand-black/75 text-brand-cream hover:border-brand-gold/50',
+                          )}
+                        >
+                          <div className="min-w-0">
+                            <span className="font-heading text-[10px] tracking-[0.14em] text-brand-gold uppercase">
+                              Latest Chat (@{chatSummary.last_message_sender}):
+                            </span>{' '}
+                            <span className="truncate">{chatSummary.last_message_body}</span>
+                          </div>
+                          <span className="shrink-0 font-heading text-[10px] tracking-[0.14em] text-brand-gold uppercase">
+                            {unreadInOrder > 0 ? `Reply (${unreadInOrder} New) →` : 'Open Chat →'}
+                          </span>
+                        </button>
+                      )}
                     </div>
 
                     {/* Role-Gated Action Buttons */}
@@ -432,7 +598,7 @@ export function MemberOrdersPage() {
                         }
                       >
                         <MessageSquare className="h-3.5 w-3.5" />
-                        Chat
+                        {unreadInOrder > 0 ? `Chat (${unreadInOrder} New)` : 'Chat'}
                       </Button>
                       <Button
                         variant="secondary"
@@ -852,7 +1018,13 @@ export function MemberOrdersPage() {
         receipt={activeReceipt}
         onClose={() => setActiveReceipt(null)}
       />
-      <OrderChatModal chat={activeChat} onClose={() => setActiveChat(null)} />
+      <OrderChatModal
+        chat={activeChat}
+        onClose={() => {
+          setActiveChat(null);
+          void loadOrders(false);
+        }}
+      />
     </div>
   );
 }
