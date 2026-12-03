@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
@@ -78,6 +78,8 @@ const ADMIN_DESC_PRESETS = [
 ] as const;
 
 const ADMIN_AMOUNT_CHIPS = ['50B', '100B', '500B', '1T', '5T', '10T'] as const;
+import { AdminExchangeControlPanel } from '@/features/exchange/components/AdminExchangeControlPanel';
+import { supabase } from '@/lib/supabase/client';
 import type {
   MoneyPackOrderStatus,
   MoneyPackSettingsRecord,
@@ -88,6 +90,8 @@ function statusBadgeClass(status: MoneyPackOrderStatus): string {
   switch (status) {
     case 'completed':
       return 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300';
+    case 'paid_queued':
+      return 'border-emerald-400/60 bg-emerald-500/20 text-emerald-200';
     case 'sending':
     case 'payment_submitted':
       return 'border-brand-gold/50 bg-brand-gold/15 text-brand-gold';
@@ -139,10 +143,16 @@ export function AdminMoneyPacksPanel() {
   } | null>(null);
   const [twoFactorCode, setTwoFactorCode] = useState('');
 
-  // Order dispatch tracking
+  // Order dispatch tracking + FIFO Auto-Disbursement
   const [dispatchMode, setDispatchMode] = useState<SenderDispatchMode>(() =>
     loadDispatchMode(),
   );
+  const [autoDisburse, setAutoDisburse] = useState<boolean>(
+    () => localStorage.getItem('vatar:auto-disburse') !== 'false',
+  );
+  const autoDispatchLockRef = useRef(false);
+  const dispatchedOrderIdsRef = useRef<Set<string>>(new Set());
+  const completingOrderIdsRef = useRef<Set<string>>(new Set());
   const [busyOrderId, setBusyOrderId] = useState<string | null>(null);
   const [confirmOrder, setConfirmOrder] = useState<AdminMoneyPackOrderView | null>(null);
   const [orderDescription, setOrderDescription] = useState('');
@@ -221,6 +231,9 @@ export function AdminMoneyPacksPanel() {
         String(s.half_trillion_rate_ngn ?? HALF_TRILLION_RATE_NGN),
       );
       setIsEnabled(s.is_enabled);
+      if (typeof s.auto_disburse_enabled === 'boolean' && localStorage.getItem('vatar:auto-disburse') === null) {
+        setAutoDisburse(s.auto_disburse_enabled);
+      }
       // Auto-open settings once if bank details haven't been configured yet
       if (!s.account_number) {
         setShowSettings(true);
@@ -235,6 +248,34 @@ export function AdminMoneyPacksPanel() {
   useEffect(() => {
     void loadAll(true);
   }, [loadAll]);
+
+  // Realtime listener + lightweight poll so verified Flutterwave / Wallet orders enter FIFO queue immediately
+  useEffect(() => {
+    const client = supabase;
+    if (!client) return;
+
+    const refreshOrdersQuietly = () => {
+      void fetchAdminMoneyPackOrders().then((res) => {
+        if (!res.error) setOrders(res.orders);
+      });
+    };
+
+    const channel = client
+      .channel('vatar:admin-money-pack-orders')
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'money_pack_orders' },
+        () => refreshOrdersQuietly(),
+      )
+      .subscribe();
+
+    const pollTimer = window.setInterval(refreshOrdersQuietly, 12_000);
+
+    return () => {
+      window.clearInterval(pollTimer);
+      void client.removeChannel(channel);
+    };
+  }, []);
 
   const activeSenders = useMemo(
     () => senders.filter((s) => s.enabled && s.online),
@@ -507,16 +548,41 @@ export function AdminMoneyPacksPanel() {
     }
   };
 
-  const pendingOrders = useMemo(
+  const paidQueuedOrders = useMemo(
     () =>
-      orders.filter(
-        (o) =>
-          o.status === 'payment_submitted' ||
-          o.status === 'awaiting_payment' ||
-          o.status === 'sending',
-      ),
+      [...orders]
+        .filter((o) => o.status === 'paid_queued')
+        .sort(
+          (a, b) =>
+            new Date(a.paid_at || a.created_at).getTime() -
+            new Date(b.paid_at || b.created_at).getTime(),
+        ),
     [orders],
   );
+
+  const queuePositionByOrderId = useMemo(() => {
+    const map: Record<string, number> = {};
+    paidQueuedOrders.forEach((o, idx) => {
+      map[o.id] = idx + 1;
+    });
+    return map;
+  }, [paidQueuedOrders]);
+
+  const pendingOrders = useMemo(() => {
+    const sendingList = orders.filter((o) => o.status === 'sending');
+    const manualList = orders.filter(
+      (o) => o.status === 'payment_submitted' || o.status === 'awaiting_payment',
+    );
+    return [...sendingList, ...paidQueuedOrders, ...manualList];
+  }, [orders, paidQueuedOrders]);
+
+  const handleToggleAutoDisburse = () => {
+    setAutoDisburse((prev) => {
+      const next = !prev;
+      localStorage.setItem('vatar:auto-disburse', String(next));
+      return next;
+    });
+  };
 
   const handleReviewVip = async (
     req: AdminVipRequestView,
@@ -749,115 +815,214 @@ export function AdminMoneyPacksPanel() {
     setSenders(refreshed);
   };
 
-  // ONE-CLICK: Approve + Dispatch across connected sender pipeline(s)
-  const handleApproveAndSend = async (order: AdminMoneyPackOrderView) => {
-    setBusyOrderId(order.id);
-    setBanner(null);
-    const cleanOrderDesc =
-      orderDescription.trim() ||
-      `VATAR Official Currency — ${order.order_code} (${order.pack_label})`;
+  // ONE-CLICK (OR AUTO-FIFO): Approve + Dispatch across connected sender pipeline(s)
+  const handleApproveAndSend = useCallback(
+    async (order: AdminMoneyPackOrderView, options?: { isAuto?: boolean }) => {
+      setBusyOrderId(order.id);
+      if (!options?.isAuto) setBanner(null);
+      const cleanOrderDesc = options?.isAuto
+        ? `VATAR Auto-Delivery — ${order.order_code} (${order.pack_label})`
+        : orderDescription.trim() ||
+          `VATAR Official Currency — ${order.order_code} (${order.pack_label})`;
 
-    const { allocations, shortfall } = planPipelineSplit(senders, order.in_game_amount, {
-      mode: dispatchMode,
-    });
-    if (allocations.length === 0 || shortfall > 0) {
-      setBusyOrderId(null);
-      setBanner({
-        type: 'error',
-        text:
-          activeSenders.length === 0
-            ? 'Connect at least 1 LagosLife sender account above (or click Approve Only if sent manually).'
-            : `Connected sender accounts need ${formatNaira(shortfall)} more to cover ${order.pack_label}.`,
+      const { allocations, shortfall } = planPipelineSplit(senders, order.in_game_amount, {
+        mode: dispatchMode,
       });
-      return;
-    }
-
-    // 1. Mark order as sending in Supabase
-    const sendingRes = await adminUpdateMoneyPackOrder({
-      orderId: order.id,
-      nextStatus: 'sending',
-      adminNote: `Dispatched across ${allocations.length} sender account(s).`,
-    });
-
-    if (sendingRes.error) {
-      setBusyOrderId(null);
-      setBanner({ type: 'error', text: sendingRes.error });
-      return;
-    }
-
-    // 2. Fire transfers across the selected mode (100% single account by default)
-    const { results } = await dispatchOrderAcrossSenders(
-      senders,
-      order.lagos_life_username,
-      order.in_game_amount,
-      undefined,
-      cleanOrderDesc,
-      { mode: dispatchMode },
-    );
-
-    setDispatchesByOrder((prev) => ({ ...prev, [order.id]: results }));
-
-    const allOk = results.length > 0 && results.every((r) => r.ok);
-    const anyNeedsTwoStep = results.some((r) => r.job?.needsTwoStep);
-    const allAlreadyCompleted =
-      allOk &&
-      results.every((r) => String(r.job?.status || '').toUpperCase() === 'COMPLETED');
-
-    const pipelineSummary = results
-      .map((r) => `@${r.senderUser} (${formatNaira(r.amount)})`)
-      .join(' + ');
-
-    if (allAlreadyCompleted && !anyNeedsTwoStep) {
-      const doneRes = await adminUpdateMoneyPackOrder({
-        orderId: order.id,
-        nextStatus: 'completed',
-        adminNote: `${cleanOrderDesc} • Sent via ${pipelineSummary}`,
-      });
-      if (doneRes.order) {
-        setOrders((prev) =>
-          prev.map((o) => (o.id === order.id ? { ...o, ...doneRes.order! } : o)),
-        );
+      if (allocations.length === 0 || shortfall > 0) {
+        setBusyOrderId(null);
+        if (!options?.isAuto) {
+          setBanner({
+            type: 'error',
+            text:
+              activeSenders.length === 0
+                ? 'Connect at least 1 LagosLife sender account above (or click Approve Only if sent manually).'
+                : `Connected sender accounts need ${formatNaira(shortfall)} more to cover ${order.pack_label}.`,
+          });
+        }
+        return;
       }
-      setBanner({
-        type: 'success',
-        text: `Order ${order.order_code} (${order.pack_label}) completed via ${results.length} pipeline(s)!`,
-      });
-    } else if (allOk) {
-      await adminUpdateMoneyPackOrder({
+
+      // 1. Mark order as sending in Supabase
+      const sendingRes = await adminUpdateMoneyPackOrder({
         orderId: order.id,
         nextStatus: 'sending',
-        adminNote: `${cleanOrderDesc} • Sending via ${pipelineSummary}`,
+        adminNote: `${options?.isAuto ? 'Auto-Queue' : 'Admin'} dispatched across ${allocations.length} sender account(s).`,
       });
-      setOrders((prev) =>
-        prev.map((o) =>
-          o.id === order.id
-            ? {
-                ...o,
-                status: 'sending',
-                admin_note: `${cleanOrderDesc} • Sending via ${pipelineSummary}`,
-              }
-            : o,
-        ),
+
+      if (sendingRes.error) {
+        setBusyOrderId(null);
+        setBanner({ type: 'error', text: sendingRes.error });
+        return;
+      }
+
+      // 2. Fire transfers across the selected mode (100% single account by default)
+      const { results } = await dispatchOrderAcrossSenders(
+        senders,
+        order.lagos_life_username,
+        order.in_game_amount,
+        undefined,
+        cleanOrderDesc,
+        { mode: dispatchMode },
       );
-      setBanner({
-        type: 'success',
-        text: anyNeedsTwoStep
-          ? `Transfer started for ${order.order_code} — enter PIN / 2FA in the Live Pipeline Monitor above.`
-          : `Sending ${order.pack_label} to @${order.lagos_life_username} — watch live % progress or STOP anytime in Live Pipeline Monitor above.`,
+
+      setDispatchesByOrder((prev) => ({ ...prev, [order.id]: results }));
+
+      const allOk = results.length > 0 && results.every((r) => r.ok);
+      const anyNeedsTwoStep = results.some((r) => r.job?.needsTwoStep);
+      const allAlreadyCompleted =
+        allOk &&
+        results.every((r) => String(r.job?.status || '').toUpperCase() === 'COMPLETED');
+
+      const pipelineSummary = results
+        .map((r) => `@${r.senderUser} (${formatNaira(r.amount)})`)
+        .join(' + ');
+
+      if (allAlreadyCompleted && !anyNeedsTwoStep) {
+        const doneRes = await adminUpdateMoneyPackOrder({
+          orderId: order.id,
+          nextStatus: 'completed',
+          adminNote: `${cleanOrderDesc} • Sent via ${pipelineSummary}`,
+        });
+        if (doneRes.order) {
+          setOrders((prev) =>
+            prev.map((o) => (o.id === order.id ? { ...o, ...doneRes.order! } : o)),
+          );
+        }
+        setBanner({
+          type: 'success',
+          text: `Order ${order.order_code} (${order.pack_label}) completed via ${results.length} pipeline(s)!`,
+        });
+      } else if (allOk) {
+        await adminUpdateMoneyPackOrder({
+          orderId: order.id,
+          nextStatus: 'sending',
+          adminNote: `${cleanOrderDesc} • Sending via ${pipelineSummary}`,
+        });
+        setOrders((prev) =>
+          prev.map((o) =>
+            o.id === order.id
+              ? {
+                  ...o,
+                  status: 'sending',
+                  admin_note: `${cleanOrderDesc} • Sending via ${pipelineSummary}`,
+                }
+              : o,
+          ),
+        );
+        setBanner({
+          type: 'success',
+          text: anyNeedsTwoStep
+            ? `Transfer started for ${order.order_code} — enter PIN / 2FA in the Live Pipeline Monitor above.`
+            : `${options?.isAuto ? 'Auto-Queue sending' : 'Sending'} ${order.pack_label} to @${order.lagos_life_username} — watch live % progress above.`,
+        });
+      } else {
+        const failedMsg = results
+          .filter((r) => !r.ok)
+          .map((r) => `@${r.senderUser}: ${r.error}`)
+          .join('; ');
+        setBanner({ type: 'error', text: `Some sends failed: ${failedMsg}` });
+      }
+
+      setConfirmOrder(null);
+      const refreshed = await refreshAllLiveSenders();
+      setSenders(refreshed);
+      setBusyOrderId(null);
+    },
+    [activeSenders.length, dispatchMode, orderDescription, senders],
+  );
+
+  // AUTO-COMPLETION WATCHER: When a `sending` order's live LagosLife job(s) hit 100% COMPLETED,
+  // automatically flip the order to `completed` so the next queued order can start!
+  useEffect(() => {
+    const sendingOrders = orders.filter((o) => o.status === 'sending');
+    if (sendingOrders.length === 0 || senders.length === 0) return;
+
+    const allJobs = senders.flatMap((s) => s.jobs || []);
+    for (const order of sendingOrders) {
+      if (completingOrderIdsRef.current.has(order.id)) continue;
+      const codeUpper = order.order_code.toUpperCase();
+      const trackedIds = new Set(
+        (dispatchesByOrder[order.id] ?? [])
+          .map((d) => d.job?.id)
+          .filter((id): id is string => Boolean(id)),
+      );
+      const matchedJobs = allJobs.filter(
+        (j) =>
+          trackedIds.has(j.id) ||
+          (getJobDescription(j) || '').toUpperCase().includes(codeUpper),
+      );
+      if (matchedJobs.length === 0) continue;
+
+      const everyJobCompleted = matchedJobs.every(
+        (j) => String(j.status || '').toUpperCase() === 'COMPLETED',
+      );
+      if (!everyJobCompleted) continue;
+
+      completingOrderIdsRef.current.add(order.id);
+      void adminUpdateMoneyPackOrder({
+        orderId: order.id,
+        nextStatus: 'completed',
+        adminNote: `${order.admin_note || 'Auto-disbursed'} • 100% Delivered`,
+      }).then((res) => {
+        if (res.order) {
+          setOrders((prev) =>
+            prev.map((o) => (o.id === order.id ? { ...o, ...res.order! } : o)),
+          );
+          setBanner({
+            type: 'success',
+            text: `${order.order_code} (${order.pack_label}) 100% delivered to @${order.lagos_life_username}!`,
+          });
+        } else {
+          completingOrderIdsRef.current.delete(order.id);
+        }
       });
-    } else {
-      const failedMsg = results
-        .filter((r) => !r.ok)
-        .map((r) => `@${r.senderUser}: ${r.error}`)
-        .join('; ');
-      setBanner({ type: 'error', text: `Some sends failed: ${failedMsg}` });
+    }
+  }, [dispatchesByOrder, orders, senders]);
+
+  // FIFO AUTO-DISPATCHER: Sends verified `paid_queued` orders one-by-one whenever sender pipeline is free
+  useEffect(() => {
+    if (
+      !autoDisburse ||
+      loading ||
+      Boolean(busyOrderId) ||
+      sendingDirect ||
+      hasActivePipelineJob ||
+      activeSenders.length === 0 ||
+      orders.some((o) => o.status === 'sending') ||
+      autoDispatchLockRef.current
+    ) {
+      return;
     }
 
-    setConfirmOrder(null);
-    const refreshed = await refreshAllLiveSenders();
-    setSenders(refreshed);
-    setBusyOrderId(null);
-  };
+    const nextOrder = paidQueuedOrders.find((o) => {
+      if (dispatchedOrderIdsRef.current.has(o.id)) return false;
+      const plan = planPipelineSplit(senders, o.in_game_amount, { mode: dispatchMode });
+      return plan.allocations.length > 0 && plan.shortfall === 0;
+    });
+
+    if (!nextOrder) return;
+
+    autoDispatchLockRef.current = true;
+    dispatchedOrderIdsRef.current.add(nextOrder.id);
+
+    void handleApproveAndSend(nextOrder, { isAuto: true }).finally(() => {
+      window.setTimeout(() => {
+        autoDispatchLockRef.current = false;
+      }, 2500);
+    });
+  }, [
+    activeSenders.length,
+    autoDisburse,
+    busyOrderId,
+    dispatchMode,
+    handleApproveAndSend,
+    hasActivePipelineJob,
+    loading,
+    orders,
+    paidQueuedOrders,
+    senders,
+    sendingDirect,
+  ]);
 
   const handleResumeJobCode = async (
     orderId: string,
@@ -980,6 +1145,9 @@ export function AdminMoneyPacksPanel() {
           </button>
         </div>
       )}
+
+      {/* LIVE 1T/NGN TRADING DESK, MARKET-MAKER & FLUTTERWAVE VAULT */}
+      <AdminExchangeControlPanel onRatesChanged={() => void loadAll(false)} />
 
       {/* UNMISSABLE ALERT WHENEVER ANY TRANSFER LEG PAUSES MID-WAY */}
       {pausedIncompleteJobs.length > 0 && (
@@ -1759,7 +1927,21 @@ export function AdminMoneyPacksPanel() {
             </h3>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={handleToggleAutoDisburse}
+              className={cn(
+                'inline-flex cursor-pointer items-center gap-1.5 border px-3 py-1.5 font-heading text-[0.66rem] font-semibold tracking-[0.16em] uppercase transition-colors',
+                autoDisburse
+                  ? 'border-emerald-400/70 bg-emerald-500/20 text-emerald-200'
+                  : 'border-amber-500/50 bg-amber-950/35 text-amber-200',
+              )}
+            >
+              <Zap className="h-3.5 w-3.5" />
+              Auto-Disburse Queue: {autoDisburse ? 'ON' : 'PAUSED'}
+              {paidQueuedOrders.length > 0 && ` (${paidQueuedOrders.length})`}
+            </button>
             <button
               type="button"
               onClick={() => setFilterMode('pending')}
@@ -1797,7 +1979,9 @@ export function AdminMoneyPacksPanel() {
               const isActionable =
                 order.status === 'awaiting_payment' ||
                 order.status === 'payment_submitted' ||
+                order.status === 'paid_queued' ||
                 order.status === 'sending';
+              const queuePos = queuePositionByOrderId[order.id];
               const dispatches = dispatchesByOrder[order.id] ?? [];
               const splitPreview = isActionable
                 ? planPipelineSplit(senders, order.in_game_amount, { mode: dispatchMode })
@@ -1808,9 +1992,11 @@ export function AdminMoneyPacksPanel() {
                   key={order.id}
                   className={cn(
                     'border p-4 transition-colors',
-                    order.status === 'payment_submitted'
-                      ? 'border-brand-gold/60 bg-brand-black/90'
-                      : 'hairline-border bg-brand-black/60',
+                    order.status === 'paid_queued'
+                      ? 'border-emerald-400/65 bg-emerald-950/20'
+                      : order.status === 'payment_submitted'
+                        ? 'border-brand-gold/60 bg-brand-black/90'
+                        : 'hairline-border bg-brand-black/60',
                   )}
                 >
                   <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-center">
@@ -1827,6 +2013,18 @@ export function AdminMoneyPacksPanel() {
                         >
                           {MONEY_PACK_STATUS_LABELS[order.status]}
                         </span>
+                        {queuePos && (
+                          <span className="border border-emerald-400/60 bg-emerald-500/20 px-2 py-0.5 font-mono text-[0.64rem] font-semibold text-emerald-200">
+                            FIFO QUEUE #{queuePos}
+                          </span>
+                        )}
+                        {order.payment_verified && (
+                          <span className="border border-emerald-500/40 bg-emerald-950/40 px-2 py-0.5 font-heading text-[0.6rem] tracking-[0.14em] text-emerald-300 uppercase">
+                            {order.payment_method === 'wallet'
+                              ? 'Wallet Paid'
+                              : 'Flutterwave Verified'}
+                          </span>
+                        )}
                         <span className="font-body text-xs text-brand-muted">
                           {formatTime(order.created_at)}
                         </span>

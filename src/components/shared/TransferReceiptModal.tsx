@@ -42,6 +42,7 @@ function buildReceiptText(receipt: TransferReceiptData): string {
   const lines = [
     'VATAR LIFESTYLE BY SOFT — TRANSFER RECEIPT',
     '------------------------------------------',
+    'Bank Name: VATAR LIFESTYLE BY SOFT',
     `Type: ${receipt.title}`,
     `Reference: ${receipt.reference}`,
     `Status: ${receipt.status.toUpperCase()} (${pct}%)`,
@@ -62,6 +63,7 @@ function buildReceiptText(receipt: TransferReceiptData): string {
 
 function downloadReceiptPng(receipt: TransferReceiptData) {
   const rows: [string, string][] = [
+    ['BANK NAME', 'VATAR LIFESTYLE BY SOFT'],
     ['RECEIPT TYPE', receipt.title],
     ['REFERENCE', receipt.reference],
     ['RECIPIENT', `@${receipt.recipient.replace(/^@/, '')}`],
@@ -227,6 +229,12 @@ export function TransferReceiptModal({ receipt, onClose }: TransferReceiptModalP
 
         {/* Details */}
         <dl className="mt-4 divide-y divide-brand-cream/10 text-xs">
+          <div className="flex justify-between gap-3 py-2.5">
+            <dt className="text-brand-muted uppercase">Bank Name</dt>
+            <dd className="font-heading tracking-[0.12em] text-brand-gold">
+              VATAR LIFESTYLE BY SOFT
+            </dd>
+          </div>
           <div className="flex justify-between gap-3 py-2.5">
             <dt className="text-brand-muted uppercase">Reference</dt>
             <dd className="font-heading tracking-[0.14em] text-brand-gold">

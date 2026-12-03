@@ -13,9 +13,10 @@ import type { NavItem } from '@/types/navigation';
 const PUBLIC_NAV_ITEMS: readonly NavItem[] = [
   { label: 'About', to: ROUTES.about },
   { label: 'Membership', to: ROUTES.membership },
+  { label: 'Trading Chart', to: ROUTES.exchange },
+  { label: 'Marketplace', to: ROUTES.marketplace },
   { label: 'Competitions', to: ROUTES.competitions },
   { label: 'Leaderboard', to: ROUTES.leaderboard },
-  { label: 'Marketplace', to: ROUTES.marketplace },
   { label: 'Contact', to: ROUTES.contact },
 ];
 

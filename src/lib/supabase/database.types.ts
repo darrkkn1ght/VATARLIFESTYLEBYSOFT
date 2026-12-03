@@ -364,6 +364,7 @@ export type MoneyPackCode =
 export type MoneyPackOrderStatus =
   | 'awaiting_payment'
   | 'payment_submitted'
+  | 'paid_queued'
   | 'sending'
   | 'completed'
   | 'rejected'
@@ -379,6 +380,14 @@ export type MoneyPackSettingsRecord = {
   is_enabled: boolean;
   rate_per_trillion_ngn?: number;
   half_trillion_rate_ngn?: number;
+  sell_rate_per_trillion_ngn?: number;
+  sell_enabled?: boolean;
+  daily_sell_limit_trillions?: number;
+  collector_lagos_life_username?: string;
+  flutterwave_public_key?: string;
+  flutterwave_enabled?: boolean;
+  pass_gateway_fee?: boolean;
+  auto_disburse_enabled?: boolean;
   updated_by: string | null;
   created_at: string;
   updated_at: string;
@@ -412,6 +421,9 @@ export type VipUpgradeRequestRecord = {
   tier: VipTierCode;
   discount_percent: number;
   price_ngn: number;
+  payable_total_ngn?: number | null;
+  gateway_tx_ref?: string | null;
+  flutterwave_tx_id?: string | null;
   status: VipUpgradeStatus;
   payment_submitted_at: string | null;
   approved_by: string | null;
@@ -432,6 +444,14 @@ export type MoneyPackOrderRecord = {
   in_game_amount: number;
   unit_price_ngn: number;
   total_price_ngn: number;
+  gateway_fee_ngn?: number;
+  payable_total_ngn?: number | null;
+  gateway_tx_ref?: string | null;
+  flutterwave_tx_id?: string | null;
+  payment_method?: 'flutterwave' | 'wallet' | 'manual_bank';
+  payment_verified?: boolean;
+  paid_at?: string | null;
+  delivered_in_game_amount?: number;
   discount_percent?: number;
   vip_tier?: string | null;
   status: MoneyPackOrderStatus;
@@ -441,6 +461,87 @@ export type MoneyPackOrderRecord = {
   approved_by: string | null;
   approved_at: string | null;
   completed_at: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type CurrencyRateTickRecord = {
+  id: string;
+  buy_rate_1t: number;
+  buy_rate_500b: number;
+  sell_rate_1t: number;
+  note: string;
+  changed_by: string | null;
+  created_at: string;
+};
+
+export type TradingWalletRecord = {
+  user_id: string;
+  balance_ngn: number;
+  total_bought_trillions: number;
+  total_sold_trillions: number;
+  updated_at: string;
+};
+
+export type TradingWalletLedgerRecord = {
+  id: string;
+  user_id: string;
+  direction: 'credit' | 'debit';
+  amount_ngn: number;
+  category: 'deposit' | 'buy_currency' | 'sell_currency' | 'withdrawal' | 'withdrawal_refund';
+  reference: string;
+  description: string;
+  created_at: string;
+};
+
+export type TradingWalletDepositRecord = {
+  id: string;
+  tx_ref: string;
+  user_id: string;
+  credit_amount_ngn: number;
+  payable_total_ngn: number;
+  status: 'pending' | 'completed' | 'cancelled';
+  flutterwave_tx_id: string | null;
+  completed_at: string | null;
+  created_at: string;
+};
+
+export type CurrencySellOrderRecord = {
+  id: string;
+  order_code: string;
+  seller_id: string;
+  trillions: number;
+  in_game_amount: number;
+  rate_per_trillion_ngn: number;
+  payout_amount_ngn: number;
+  sender_lagos_life_username: string;
+  collector_lagos_life_username: string;
+  transfer_job_id: string | null;
+  transfer_receipt_ref: string | null;
+  payout_destination: 'wallet' | 'bank';
+  bank_name: string;
+  account_number: string;
+  account_name: string;
+  status: 'pending_verification' | 'credited_wallet' | 'paid_bank' | 'rejected';
+  admin_note: string | null;
+  reviewed_by: string | null;
+  reviewed_at: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type WalletWithdrawalRequestRecord = {
+  id: string;
+  request_code: string;
+  user_id: string;
+  amount_ngn: number;
+  bank_name: string;
+  account_number: string;
+  account_name: string;
+  status: 'pending' | 'paid' | 'rejected';
+  admin_note: string | null;
+  reviewed_by: string | null;
+  reviewed_at: string | null;
   created_at: string;
   updated_at: string;
 };
@@ -840,6 +941,42 @@ export type Database = {
         Update: never;
         Relationships: [];
       };
+      currency_rate_history: {
+        Row: CurrencyRateTickRecord;
+        Insert: never;
+        Update: never;
+        Relationships: [];
+      };
+      trading_wallets: {
+        Row: TradingWalletRecord;
+        Insert: never;
+        Update: never;
+        Relationships: [];
+      };
+      trading_wallet_ledger: {
+        Row: TradingWalletLedgerRecord;
+        Insert: never;
+        Update: never;
+        Relationships: [];
+      };
+      trading_wallet_deposits: {
+        Row: TradingWalletDepositRecord;
+        Insert: never;
+        Update: never;
+        Relationships: [];
+      };
+      currency_sell_orders: {
+        Row: CurrencySellOrderRecord;
+        Insert: never;
+        Update: never;
+        Relationships: [];
+      };
+      wallet_withdrawal_requests: {
+        Row: WalletWithdrawalRequestRecord;
+        Insert: never;
+        Update: never;
+        Relationships: [];
+      };
     };
     Views: Record<string, never>;
     Functions: {
@@ -1045,8 +1182,9 @@ export type Database = {
       admin_update_money_pack_order: {
         Args: {
           p_order_id: string;
-          p_new_status: 'sending' | 'completed' | 'rejected';
+          p_new_status: 'paid_queued' | 'sending' | 'completed' | 'rejected';
           p_admin_note?: string | null;
+          p_delivered_amount?: number | null;
         };
         Returns: MoneyPackOrderRecord;
       };
@@ -1068,8 +1206,107 @@ export type Database = {
         Returns: {
           rate_per_trillion_ngn: number;
           half_trillion_rate_ngn: number;
+          sell_rate_per_trillion_ngn?: number;
           is_enabled: boolean;
+          sell_enabled?: boolean;
+          daily_sell_limit_trillions?: number;
+          remaining_sell_limit_trillions?: number;
+          collector_lagos_life_username?: string;
+          flutterwave_public_key?: string;
+          flutterwave_enabled?: boolean;
+          pass_gateway_fee?: boolean;
+          auto_disburse_enabled?: boolean;
+          open_24h?: number;
+          high_24h?: number;
+          low_24h?: number;
         };
+      };
+      admin_configure_flutterwave_vault: {
+        Args: {
+          p_public_key: string;
+          p_secret_key?: string | null;
+          p_encryption_key?: string | null;
+          p_webhook_hash?: string | null;
+          p_pass_gateway_fee?: boolean;
+          p_flutterwave_enabled?: boolean;
+        };
+        Returns: { ok: boolean; has_secret_key: boolean };
+      };
+      admin_get_gateway_vault_status: {
+        Args: Record<string, never>;
+        Returns: {
+          has_secret_key: boolean;
+          secret_key_masked: string;
+          has_webhook_hash: boolean;
+        };
+      };
+      verify_flutterwave_payment: {
+        Args: { p_tx_ref: string; p_transaction_id: string };
+        Returns: Record<string, unknown>;
+      };
+      get_money_pack_queue_positions: {
+        Args: Record<string, never>;
+        Returns: { order_id: string; queue_position: number; status: string }[];
+      };
+      create_wallet_deposit_intent: {
+        Args: { p_amount_ngn: number };
+        Returns: TradingWalletDepositRecord;
+      };
+      buy_currency_with_wallet: {
+        Args: { p_trillions: number; p_lagos_life_username: string };
+        Returns: MoneyPackOrderRecord;
+      };
+      submit_currency_sell_order: {
+        Args: {
+          p_trillions: number;
+          p_sender_lagos_life_username: string;
+          p_transfer_job_id?: string | null;
+          p_transfer_receipt_ref?: string | null;
+          p_payout_destination?: 'wallet' | 'bank';
+          p_bank_name?: string;
+          p_account_number?: string;
+          p_account_name?: string;
+        };
+        Returns: CurrencySellOrderRecord;
+      };
+      admin_process_currency_sell_order: {
+        Args: {
+          p_sell_order_id: string;
+          p_decision: 'approve' | 'reject';
+          p_admin_note?: string | null;
+        };
+        Returns: CurrencySellOrderRecord;
+      };
+      request_wallet_withdrawal: {
+        Args: {
+          p_amount_ngn: number;
+          p_bank_name: string;
+          p_account_number: string;
+          p_account_name: string;
+        };
+        Returns: WalletWithdrawalRequestRecord;
+      };
+      admin_process_wallet_withdrawal: {
+        Args: {
+          p_withdrawal_id: string;
+          p_decision: 'paid' | 'reject';
+          p_admin_note?: string | null;
+        };
+        Returns: WalletWithdrawalRequestRecord;
+      };
+      admin_move_market_rates: {
+        Args: {
+          p_buy_rate_1t: number;
+          p_buy_rate_500b?: number | null;
+          p_sell_rate_1t?: number | null;
+          p_sell_enabled?: boolean | null;
+          p_daily_sell_limit_trillions?: number | null;
+          p_collector_username?: string | null;
+          p_auto_disburse_enabled?: boolean | null;
+          p_note?: string;
+          p_broadcast?: boolean;
+        };
+        Returns: MoneyPackSettingsRecord;
       };
       get_pending_money_pack_count: {
         Args: Record<string, never>;

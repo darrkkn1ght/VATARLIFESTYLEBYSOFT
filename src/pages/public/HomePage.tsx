@@ -261,6 +261,14 @@ export function HomePage() {
                 <ArrowRight className="h-4 w-4" aria-hidden="true" />
               </button>
 
+              <Link
+                to={ROUTES.exchange}
+                className="mt-2.5 inline-flex w-full items-center justify-center gap-2 border border-emerald-500/45 bg-emerald-950/25 px-4 py-2.5 font-heading text-[0.66rem] font-semibold tracking-[0.18em] text-emerald-300 uppercase transition-colors hover:border-emerald-400 hover:bg-emerald-500/20"
+              >
+                Open Live 1T / NGN Trading Chart &amp; Sell Desk
+                <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+              </Link>
+
               <div className="mt-3 flex flex-wrap items-center justify-center gap-4 font-heading text-[0.62rem] tracking-[0.16em] text-brand-muted uppercase">
                 <span className="inline-flex items-center gap-1">
                   <ShieldCheck className="h-3.5 w-3.5 text-brand-gold" />

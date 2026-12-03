@@ -6,6 +6,7 @@ export const ROUTES = {
   competitions: '/competitions',
   leaderboard: '/leaderboard',
   marketplace: '/marketplace',
+  exchange: '/exchange',
   howItWorks: '/how-it-works',
   contact: '/contact',
 

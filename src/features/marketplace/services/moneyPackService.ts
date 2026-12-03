@@ -129,6 +129,7 @@ export const OFFICIAL_MONEY_PACKS: readonly MoneyPackTier[] = [
 export const MONEY_PACK_STATUS_LABELS: Record<MoneyPackOrderStatus, string> = {
   awaiting_payment: 'Awaiting Payment',
   payment_submitted: 'Receipt Sent',
+  paid_queued: 'Paid • In Auto-Queue',
   sending: 'Sending Funds',
   completed: 'Completed',
   rejected: 'Rejected',
@@ -327,14 +328,18 @@ export async function cancelMoneyPackOrder(
 
 export async function adminUpdateMoneyPackOrder(params: {
   orderId: string;
-  nextStatus: 'sending' | 'completed' | 'rejected';
+  nextStatus: 'paid_queued' | 'sending' | 'completed' | 'rejected';
   adminNote?: string;
+  deliveredAmount?: number;
 }): Promise<{ order: MoneyPackOrderRecord | null; error: string | null }> {
   if (!supabase) return { order: null, error: 'Supabase is not configured.' };
   const { data, error } = await supabase.rpc('admin_update_money_pack_order', {
     p_order_id: params.orderId,
     p_new_status: params.nextStatus,
     p_admin_note: params.adminNote?.trim() || null,
+    ...(typeof params.deliveredAmount === 'number'
+      ? { p_delivered_amount: Math.round(params.deliveredAmount) }
+      : {}),
   });
 
   if (error) {
@@ -342,6 +347,17 @@ export async function adminUpdateMoneyPackOrder(params: {
   }
   notifyMoneyPacksUpdated();
   return { order: data, error: null };
+}
+
+export async function fetchMoneyPackQueuePositions(): Promise<Record<string, number>> {
+  if (!supabase) return {};
+  const { data, error } = await supabase.rpc('get_money_pack_queue_positions');
+  if (error || !Array.isArray(data)) return {};
+  const map: Record<string, number> = {};
+  for (const row of data) {
+    map[row.order_id] = Number(row.queue_position);
+  }
+  return map;
 }
 
 export async function fetchPublicMoneyPackRates(): Promise<{

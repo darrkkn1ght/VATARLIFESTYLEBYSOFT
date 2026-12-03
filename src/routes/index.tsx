@@ -31,6 +31,7 @@ import { MemberVendorsPage } from '@/pages/member/MemberVendorsPage';
 import { AboutPage } from '@/pages/public/AboutPage';
 import { CompetitionsPage } from '@/pages/public/CompetitionsPage';
 import { ContactPage } from '@/pages/public/ContactPage';
+import { ExchangePage } from '@/pages/public/ExchangePage';
 import { HomePage } from '@/pages/public/HomePage';
 import { HowItWorksPage } from '@/pages/public/HowItWorksPage';
 import { LeaderboardPage } from '@/pages/public/LeaderboardPage';
@@ -54,6 +55,7 @@ const MEMBER_NAV_ITEMS: readonly NavItem[] = [
   { label: 'Leaderboard', to: ROUTES.dashboardLeaderboard },
   { label: 'Achievements', to: ROUTES.dashboardAchievements },
   { label: 'Marketplace', to: ROUTES.dashboardMarketplace },
+  { label: 'Trading Chart', to: ROUTES.exchange },
   { label: 'Vendors', to: ROUTES.dashboardVendors },
   { label: 'My Orders', to: ROUTES.dashboardMarketplaceOrders },
   { label: 'Treasury', to: ROUTES.dashboardTreasury },
@@ -65,6 +67,7 @@ const ADMIN_NAV_ITEMS: readonly NavItem[] = [
   { label: 'Competitions', to: ROUTES.adminCompetitions },
   { label: 'Leaderboard', to: ROUTES.adminLeaderboard },
   { label: 'Marketplace', to: ROUTES.adminMarketplace },
+  { label: 'Trading Chart', to: ROUTES.exchange },
   { label: 'Reviews', to: ROUTES.adminReviews },
   { label: 'Announcements', to: ROUTES.adminAnnouncements },
 ];
@@ -83,6 +86,7 @@ export const router = createBrowserRouter([
           { path: ROUTES.competitions, element: <CompetitionsPage /> },
           { path: ROUTES.leaderboard, element: <LeaderboardPage /> },
           { path: ROUTES.marketplace, element: <MarketplacePage /> },
+          { path: ROUTES.exchange, element: <ExchangePage /> },
           { path: ROUTES.howItWorks, element: <HowItWorksPage /> },
           { path: ROUTES.contact, element: <ContactPage /> },
         ],

@@ -123,8 +123,8 @@ export function MemberTreasuryPage() {
     text: string;
   } | null>(null);
 
-  // Auth form state — default to Session Token (no password needed!)
-  const [authTab, setAuthTab] = useState<'login' | 'cookie'>('cookie');
+  // Auth form state — default to Account Credentials first for simple, clear UX
+  const [authTab, setAuthTab] = useState<'login' | 'cookie'>('login');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [cookieInput, setCookieInput] = useState('');
@@ -656,92 +656,85 @@ export function MemberTreasuryPage() {
 
       {!account ? (
         <div className="mt-8 mx-auto max-w-xl border hairline-border bg-brand-charcoal p-6 sm:p-8">
-          <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center border border-brand-gold/30 bg-brand-black text-brand-gold">
+          <div className="flex flex-col items-center text-center">
+            <div className="flex h-11 w-11 items-center justify-center border border-brand-gold/40 bg-brand-black text-brand-gold">
               <ShieldCheck className="h-5 w-5" />
             </div>
-            <div>
-              <h2 className="font-heading text-lg font-semibold tracking-[0.06em] text-brand-white uppercase">
-                Connect Transfer Session
-              </h2>
-              <p className="font-body text-xs text-brand-muted">
-                Sessions live strictly in ephemeral memory. Disconnect anytime to wipe immediately.
-              </p>
-            </div>
+            <h2 className="mt-4 font-heading text-xl font-semibold tracking-[0.06em] text-brand-white">
+              Connect Account
+            </h2>
+            <p className="mt-1.5 max-w-md font-body text-xs leading-relaxed text-brand-muted">
+              Authenticate securely with your LagosLife credentials or import an active
+              browser session token.
+            </p>
           </div>
 
-          <div className="mt-4 border border-brand-gold/40 bg-brand-black/80 px-3.5 py-2.5 font-body text-xs leading-relaxed text-brand-cream/90">
-            <strong className="text-brand-gold">Recommended &amp; Safest:</strong> Connect
-            using your <strong>Session Token</strong> below so you never have to type your
-            in-game password on any external site.
-          </div>
-
-          <div className="mt-5 grid grid-cols-2 border hairline-border bg-brand-black p-1">
-            <button
-              type="button"
-              onClick={() => setAuthTab('cookie')}
-              className={`cursor-pointer py-2 font-body text-xs tracking-[0.16em] uppercase transition-colors ${
-                authTab === 'cookie'
-                  ? 'bg-brand-gold text-brand-black font-semibold'
-                  : 'text-brand-muted hover:text-brand-white'
-              }`}
-            >
-              Session Token (Safe)
-            </button>
+          <div className="mt-6 grid grid-cols-2 border hairline-border bg-brand-black p-1">
             <button
               type="button"
               onClick={() => setAuthTab('login')}
-              className={`cursor-pointer py-2 font-body text-xs tracking-[0.16em] uppercase transition-colors ${
+              className={`cursor-pointer py-2.5 font-body text-xs tracking-[0.12em] uppercase transition-colors ${
                 authTab === 'login'
-                  ? 'bg-brand-gold text-brand-black font-semibold'
+                  ? 'bg-brand-gold font-semibold text-brand-black'
                   : 'text-brand-muted hover:text-brand-white'
               }`}
             >
-              Direct Bridge
+              Account Credentials
+            </button>
+            <button
+              type="button"
+              onClick={() => setAuthTab('cookie')}
+              className={`cursor-pointer py-2.5 font-body text-xs tracking-[0.12em] uppercase transition-colors ${
+                authTab === 'cookie'
+                  ? 'bg-brand-gold font-semibold text-brand-black'
+                  : 'text-brand-muted hover:text-brand-white'
+              }`}
+            >
+              Session Token
             </button>
           </div>
 
           {authTab === 'login' ? (
             <form onSubmit={handleLogin} className="mt-6 space-y-4" autoComplete="off">
-              <p className="border border-amber-500/35 bg-amber-950/25 px-3 py-2 font-body text-[11px] text-amber-200">
-                Only use Direct Bridge on the official VATAR portal. For zero-password
-                access, switch to the <strong>Session Token (Safe)</strong> tab above.
-              </p>
               <div>
-                <label className="block font-body text-xs tracking-[0.14em] text-brand-muted uppercase">
-                  Player Handle
+                <label className="block font-body text-xs font-medium text-brand-cream">
+                  LagosLife Username
                 </label>
                 <input
                   type="text"
                   value={username}
                   onChange={(e) => setUsername(e.target.value)}
-                  placeholder="@handle"
+                  placeholder="@username"
                   autoComplete="off"
                   className="mt-1.5 w-full border hairline-border bg-brand-black px-3.5 py-2.5 font-body text-sm text-brand-white placeholder:text-brand-muted/60 focus:border-brand-gold focus:outline-none"
                 />
               </div>
               <div>
-                <label className="block font-body text-xs tracking-[0.14em] text-brand-muted uppercase">
-                  Access Key
+                <label className="block font-body text-xs font-medium text-brand-cream">
+                  Password
                 </label>
                 <input
                   type="password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  placeholder="••••••••"
+                  placeholder="Password"
                   autoComplete="new-password"
                   className="mt-1.5 w-full border hairline-border bg-brand-black px-3.5 py-2.5 font-body text-sm text-brand-white placeholder:text-brand-muted/60 focus:border-brand-gold focus:outline-none"
                 />
               </div>
               <Button type="submit" disabled={authLoading} className="w-full">
-                {authLoading ? 'Connecting...' : 'Open Ephemeral Bridge'}
+                {authLoading ? 'Connecting...' : 'Connect & Authenticate'}
               </Button>
+              <p className="pt-1 text-center font-body text-[11px] leading-relaxed text-brand-muted">
+                Direct end-to-end connection to LagosLife API. Credentials remain isolated
+                in memory.
+              </p>
             </form>
           ) : (
             <form onSubmit={handleImportCookie} className="mt-6 space-y-4">
               <div>
-                <label className="block font-body text-xs tracking-[0.14em] text-brand-muted uppercase">
-                  Paste Session Token (No Password Needed)
+                <label className="block font-body text-xs font-medium text-brand-cream">
+                  Session Token
                 </label>
                 <textarea
                   rows={3}
@@ -752,8 +745,12 @@ export function MemberTreasuryPage() {
                 />
               </div>
               <Button type="submit" disabled={authLoading} className="w-full">
-                {authLoading ? 'Importing...' : 'Connect With Session Token'}
+                {authLoading ? 'Connecting...' : 'Connect With Session Token'}
               </Button>
+              <p className="pt-1 text-center font-body text-[11px] leading-relaxed text-brand-muted">
+                Direct end-to-end connection to LagosLife API. Session remains isolated in
+                memory.
+              </p>
             </form>
           )}
         </div>
