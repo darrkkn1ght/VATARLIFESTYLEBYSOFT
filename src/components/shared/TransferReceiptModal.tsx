@@ -61,8 +61,25 @@ function buildReceiptText(receipt: TransferReceiptData): string {
 }
 
 function downloadReceiptPng(receipt: TransferReceiptData) {
+  const rows: [string, string][] = [
+    ['RECEIPT TYPE', receipt.title],
+    ['REFERENCE', receipt.reference],
+    ['RECIPIENT', `@${receipt.recipient.replace(/^@/, '')}`],
+    ['TARGET AMOUNT', formatNaira(receipt.totalAmount)],
+    [
+      'SENDER ACCOUNT(S)',
+      receipt.senders.length > 0
+        ? receipt.senders.map((s) => `@${s.replace(/^@/, '')}`).join(', ')
+        : 'VATAR Admin Pool',
+    ],
+    ...(receipt.priceNgn ? ([['ORDER VALUE', `₦${receipt.priceNgn.toLocaleString()}`]] as [string, string][]) : []),
+    ...(receipt.txCount ? ([['TRANSACTIONS', String(receipt.txCount)]] as [string, string][]) : []),
+    ...(receipt.note ? ([['DESCRIPTION', receipt.note]] as [string, string][]) : []),
+    ['TIMESTAMP', formatReceiptDate(receipt.timestamp)],
+  ];
+
   const width = 900;
-  const height = 1040;
+  const height = Math.max(1040, 368 + rows.length * 66 + 100);
   const canvas = document.createElement('canvas');
   canvas.width = width;
   canvas.height = height;
@@ -108,23 +125,6 @@ function downloadReceiptPng(receipt: TransferReceiptData) {
   ctx.fillStyle = '#34d399';
   ctx.font = '600 22px system-ui, -apple-system, sans-serif';
   ctx.fillText(`${receipt.status.toUpperCase()}  •  ${pct}% DELIVERED`, 72, 298);
-
-  // Key-value rows
-  const rows: [string, string][] = [
-    ['RECEIPT TYPE', receipt.title],
-    ['REFERENCE', receipt.reference],
-    ['RECIPIENT', `@${receipt.recipient.replace(/^@/, '')}`],
-    ['TARGET AMOUNT', formatNaira(receipt.totalAmount)],
-    [
-      'SENDER ACCOUNT(S)',
-      receipt.senders.length > 0
-        ? receipt.senders.map((s) => `@${s.replace(/^@/, '')}`).join(', ')
-        : 'VATAR Admin Pool',
-    ],
-    ...(receipt.priceNgn ? ([['ORDER VALUE', `₦${receipt.priceNgn.toLocaleString()}`]] as [string, string][]) : []),
-    ...(receipt.txCount ? ([['TRANSACTIONS', String(receipt.txCount)]] as [string, string][]) : []),
-    ['TIMESTAMP', formatReceiptDate(receipt.timestamp)],
-  ];
 
   let y = 368;
   for (const [label, value] of rows) {

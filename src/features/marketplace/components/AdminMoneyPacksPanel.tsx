@@ -31,6 +31,8 @@ import {
   fetchAdminMoneyPackOrders,
   fetchAdminVipRequests,
   fetchMoneyPackSettings,
+  HALF_TRILLION_RATE_NGN,
+  LIVE_RATE_NGN_PER_TRILLION,
   MONEY_PACK_STATUS_LABELS,
   type AdminMoneyPackOrderView,
   type AdminVipRequestView,
@@ -51,9 +53,13 @@ import {
   type SenderDispatchMode,
 } from '@/features/marketplace/services/multiSenderService';
 import {
+  dismissTreasuryJobIds,
+  formatJobReceiptReference,
+  formatJobRecipient,
   formatNaira,
   getJobDescription,
   importLagosLifeCookie,
+  loadDismissedJobIds,
   loginLagosLife,
   parseNairaAmount,
   resendLagosLife2FA,
@@ -170,6 +176,12 @@ export function AdminMoneyPacksPanel() {
   const [accountName, setAccountName] = useState('');
   const [whatsappNumber, setWhatsappNumber] = useState('');
   const [telegramUrl, setTelegramUrl] = useState('https://t.me/VatarLifeStyleBySoft');
+  const [ratePerTrillion, setRatePerTrillion] = useState(
+    String(LIVE_RATE_NGN_PER_TRILLION),
+  );
+  const [halfTrillionRate, setHalfTrillionRate] = useState(
+    String(HALF_TRILLION_RATE_NGN),
+  );
   const [isEnabled, setIsEnabled] = useState(true);
   const [savingSettings, setSavingSettings] = useState(false);
 
@@ -202,6 +214,12 @@ export function AdminMoneyPacksPanel() {
       setAccountName(s.account_name);
       setWhatsappNumber(s.whatsapp_number);
       setTelegramUrl(s.telegram_url || 'https://t.me/VatarLifeStyleBySoft');
+      setRatePerTrillion(
+        String(s.rate_per_trillion_ngn ?? LIVE_RATE_NGN_PER_TRILLION),
+      );
+      setHalfTrillionRate(
+        String(s.half_trillion_rate_ngn ?? HALF_TRILLION_RATE_NGN),
+      );
       setIsEnabled(s.is_enabled);
       // Auto-open settings once if bank details haven't been configured yet
       if (!s.account_number) {
@@ -227,16 +245,33 @@ export function AdminMoneyPacksPanel() {
     [activeSenders],
   );
 
-  // Flatten live pipeline jobs across all connected sender accounts
+  const [dismissedJobIds, setDismissedJobIds] = useState<Set<string>>(() =>
+    loadDismissedJobIds(),
+  );
+  const [clearingAllPaused, setClearingAllPaused] = useState(false);
+
+  const orderUsernameByCode = useMemo(() => {
+    const map: Record<string, string> = {};
+    for (const o of orders) {
+      if (o.order_code && o.lagos_life_username) {
+        map[o.order_code.toUpperCase()] = o.lagos_life_username;
+      }
+    }
+    return map;
+  }, [orders]);
+
+  // Flatten live pipeline jobs across all connected sender accounts (excluding cleared/dismissed)
   const allPipelineJobs = useMemo(
     () =>
       senders.flatMap((sender) =>
-        (sender.jobs || []).map((job) => ({
-          sender,
-          job,
-        })),
+        (sender.jobs || [])
+          .filter((job) => !dismissedJobIds.has(job.id))
+          .map((job) => ({
+            sender,
+            job,
+          })),
       ),
-    [senders],
+    [dismissedJobIds, senders],
   );
 
   const hasRunningPipelineJob = useMemo(
@@ -312,7 +347,7 @@ export function AdminMoneyPacksPanel() {
     if (res.ok) {
       setBanner({
         type: 'success',
-        text: `Stopped transfer on @${sender.user} to @${job.target || job.targetLabel || 'recipient'}.`,
+        text: `Stopped transfer on @${sender.user} to ${formatJobRecipient(job, orderUsernameByCode)}.`,
       });
       const refreshed = await refreshAllLiveSenders();
       setSenders(refreshed);
@@ -322,6 +357,64 @@ export function AdminMoneyPacksPanel() {
         text: res.data.error || 'Could not stop transfer job.',
       });
     }
+  };
+
+  const handleClearSingleJob = async (sender: LiveSenderAccount, job: TreasuryJob) => {
+    setStoppingJobId(job.id);
+    const statusUpper = String(job.status || '').toUpperCase();
+    if (['RUNNING', 'SCHEDULED', 'PAUSED'].includes(statusUpper)) {
+      await stopTransferJob(sender.token, job.id).catch(() => {});
+    }
+    const updated = dismissTreasuryJobIds([job.id]);
+    setDismissedJobIds(updated);
+    setStoppingJobId(null);
+    setBanner({
+      type: 'success',
+      text: `Cleared transfer leg (@${sender.user} → ${formatJobRecipient(job, orderUsernameByCode)}).`,
+    });
+  };
+
+  const handleClearAllPausedJobs = async () => {
+    if (pausedIncompleteJobs.length === 0) return;
+    setClearingAllPaused(true);
+    await Promise.allSettled(
+      pausedIncompleteJobs.map(({ sender, job }) =>
+        stopTransferJob(sender.token, job.id),
+      ),
+    );
+    const ids = pausedIncompleteJobs.map(({ job }) => job.id);
+    const updated = dismissTreasuryJobIds(ids);
+    setDismissedJobIds(updated);
+    setClearingAllPaused(false);
+    setBanner({
+      type: 'success',
+      text: `Cleared all ${ids.length} paused transfer leg(s).`,
+    });
+  };
+
+  const handleClearPipelineHistory = async (includeActive: boolean) => {
+    const targets = includeActive
+      ? allPipelineJobs
+      : allPipelineJobs.filter(
+          ({ job }) =>
+            !['RUNNING', 'SCHEDULED'].includes(String(job.status || '').toUpperCase()),
+        );
+    if (targets.length === 0) return;
+    await Promise.allSettled(
+      targets
+        .filter(({ job }) =>
+          ['RUNNING', 'SCHEDULED', 'PAUSED'].includes(
+            String(job.status || '').toUpperCase(),
+          ),
+        )
+        .map(({ sender, job }) => stopTransferJob(sender.token, job.id)),
+    );
+    const updated = dismissTreasuryJobIds(targets.map(({ job }) => job.id));
+    setDismissedJobIds(updated);
+    setBanner({
+      type: 'success',
+      text: `Cleared ${targets.length} item(s) from the transfer list.`,
+    });
   };
 
   const handleReroutePausedJob = async (
@@ -823,6 +916,9 @@ export function AdminMoneyPacksPanel() {
     setSavingSettings(true);
     setBanner(null);
 
+    const parsed1T = Number(ratePerTrillion) || LIVE_RATE_NGN_PER_TRILLION;
+    const parsed500B = Number(halfTrillionRate) || HALF_TRILLION_RATE_NGN;
+
     const res = await adminUpdateMoneyPackSettings({
       bankName,
       accountNumber,
@@ -830,6 +926,8 @@ export function AdminMoneyPacksPanel() {
       whatsappNumber,
       telegramUrl,
       isEnabled,
+      ratePerTrillionNgn: parsed1T,
+      halfTrillionRateNgn: parsed500B,
     });
 
     setSavingSettings(false);
@@ -838,7 +936,10 @@ export function AdminMoneyPacksPanel() {
     } else if (res.settings) {
       setSettings(res.settings);
       setShowSettings(false);
-      setBanner({ type: 'success', text: 'Payout bank & WhatsApp settings saved.' });
+      setBanner({
+        type: 'success',
+        text: `Settings saved! Live rates: 1T = ₦${parsed1T.toLocaleString()} • 500B = ₦${parsed500B.toLocaleString()}.`,
+      });
     }
   };
 
@@ -883,19 +984,33 @@ export function AdminMoneyPacksPanel() {
       {/* UNMISSABLE ALERT WHENEVER ANY TRANSFER LEG PAUSES MID-WAY */}
       {pausedIncompleteJobs.length > 0 && (
         <section className="space-y-3 border-2 border-amber-400/80 bg-amber-950/35 p-4 sm:p-5">
-          <div className="flex items-start gap-2.5">
-            <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-amber-400" />
-            <div>
-              <h3 className="font-heading text-xs font-semibold tracking-[0.16em] text-amber-300 uppercase">
-                Action Required — {pausedIncompleteJobs.length} Paused Transfer Leg(s) Found!
-              </h3>
-              <p className="mt-1 font-body text-xs text-brand-cream">
-                No money was cut or lost — the remaining amount below has{' '}
-                <strong>NOT been deducted</strong> from the paused sender account yet. Enter
-                PIN/2FA to finish sending, or click{' '}
-                <strong>Send Remaining via Other Account</strong>.
-              </p>
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="flex items-start gap-2.5">
+              <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-amber-400" />
+              <div>
+                <h3 className="font-heading text-xs font-semibold tracking-[0.16em] text-amber-300 uppercase">
+                  Action Required — {pausedIncompleteJobs.length} Paused Transfer Leg(s) Found!
+                </h3>
+                <p className="mt-1 font-body text-xs text-brand-cream">
+                  No money was cut or lost — the remaining amount below has{' '}
+                  <strong>NOT been deducted</strong> from the paused sender account yet. Enter
+                  PIN/2FA to finish sending, or click <strong>Clear All</strong> to dismiss old
+                  paused transfers.
+                </p>
+              </div>
             </div>
+
+            <button
+              type="button"
+              disabled={clearingAllPaused}
+              onClick={() => void handleClearAllPausedJobs()}
+              className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 border border-rose-400/80 bg-rose-600 px-3.5 py-2 font-heading text-[0.68rem] font-semibold tracking-[0.16em] text-white uppercase transition-colors hover:bg-rose-500 disabled:opacity-60"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              {clearingAllPaused
+                ? 'Clearing...'
+                : `Clear All (${pausedIncompleteJobs.length})`}
+            </button>
           </div>
 
           {pausedIncompleteJobs.map(({ sender, job }) => {
@@ -904,7 +1019,7 @@ export function AdminMoneyPacksPanel() {
             const sent = Math.max(0, total - remaining);
             const lastLog = (job.logs || [])[Math.max(0, (job.logs || []).length - 1)] || '';
             const codeKey = `live:${sender.user}:${job.id}`;
-            const recipientDisp = (job.targetLabel || job.target || 'recipient').replace(/^@/, '');
+            const recipientDisp = formatJobRecipient(job, orderUsernameByCode);
 
             return (
               <div
@@ -914,7 +1029,7 @@ export function AdminMoneyPacksPanel() {
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <span className="font-heading tracking-[0.12em] text-brand-white">
-                      @{sender.user} &rarr; <span className="text-brand-gold">@{recipientDisp}</span>
+                      @{sender.user} &rarr; <span className="text-brand-gold">{recipientDisp}</span>
                     </span>
                     <p className="mt-0.5 text-brand-muted">
                       Delivered <strong className="text-emerald-300">{formatNaira(sent)}</strong> of{' '}
@@ -941,14 +1056,15 @@ export function AdminMoneyPacksPanel() {
                           : `Send Remaining ${formatNaira(remaining)} via Other Account`}
                       </Button>
                     )}
-                    <Button
-                      variant="ghost"
-                      size="sm"
+                    <button
+                      type="button"
                       disabled={stoppingJobId === job.id}
-                      onClick={() => void handleStopJob(sender, job)}
+                      onClick={() => void handleClearSingleJob(sender, job)}
+                      className="inline-flex cursor-pointer items-center gap-1 border border-rose-500/60 bg-rose-950/60 px-2.5 py-1.5 font-heading text-[0.65rem] font-semibold tracking-[0.14em] text-rose-200 uppercase transition-colors hover:border-rose-400 hover:bg-rose-900/70 disabled:opacity-60"
                     >
-                      Cancel Leg
-                    </Button>
+                      <X className="h-3 w-3" />
+                      {stoppingJobId === job.id ? 'Clearing...' : 'Clear Leg'}
+                    </button>
                   </div>
                 </div>
 
@@ -1402,28 +1518,48 @@ export function AdminMoneyPacksPanel() {
       </section>
       {allPipelineJobs.length > 0 && (
         <section className="border border-brand-gold/45 bg-brand-charcoal/70">
-          <button
-            type="button"
-            onClick={() => setShowPipelineJobs((prev) => !prev)}
-            className="flex w-full cursor-pointer flex-wrap items-center justify-between gap-3 px-5 py-4 text-left"
-          >
-            <div>
+          <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-4">
+            <button
+              type="button"
+              onClick={() => setShowPipelineJobs((prev) => !prev)}
+              className="cursor-pointer text-left"
+            >
               <p className="heading-eyebrow flex items-center gap-1.5">
                 <Zap className="h-3.5 w-3.5 text-brand-gold" />
                 Live Pipeline Monitor &amp; Transfer History ({allPipelineJobs.length})
               </p>
               <p className="mt-0.5 font-body text-xs text-brand-muted">
-                Track live % sent, stop active transfers, inspect errors, or view receipts.
+                Track live % sent, stop active transfers, inspect errors, or clear history.
               </p>
-            </div>
-            <div className="flex items-center gap-2">
+            </button>
+            <div className="flex flex-wrap items-center gap-2">
               {hasActivePipelineJob && (
                 <span className="inline-flex items-center gap-1.5 border border-brand-gold/50 bg-brand-gold/15 px-2.5 py-1 font-heading text-[0.65rem] tracking-[0.16em] text-brand-gold uppercase">
                   <Loader2 className="h-3 w-3 animate-spin" />
                   Live Updating
                 </span>
               )}
-              <span className="inline-flex items-center gap-1 border hairline-border bg-brand-black px-2.5 py-1 font-heading text-[0.65rem] tracking-[0.14em] text-brand-cream uppercase">
+              <button
+                type="button"
+                onClick={() => void handleClearPipelineHistory(false)}
+                className="inline-flex cursor-pointer items-center gap-1 border hairline-border bg-brand-black px-2.5 py-1 font-heading text-[0.65rem] tracking-[0.14em] text-brand-cream uppercase hover:border-brand-gold hover:text-brand-gold"
+              >
+                <Trash2 className="h-3 w-3 text-brand-gold" />
+                Clear Finished
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleClearPipelineHistory(true)}
+                className="inline-flex cursor-pointer items-center gap-1 border border-rose-500/50 bg-rose-950/50 px-2.5 py-1 font-heading text-[0.65rem] tracking-[0.14em] text-rose-200 uppercase hover:border-rose-400"
+              >
+                <Trash2 className="h-3 w-3" />
+                Clear All
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowPipelineJobs((prev) => !prev)}
+                className="inline-flex cursor-pointer items-center gap-1 border hairline-border bg-brand-black px-2.5 py-1 font-heading text-[0.65rem] tracking-[0.14em] text-brand-cream uppercase"
+              >
                 {showPipelineJobs ? (
                   <>
                     Minimize
@@ -1435,9 +1571,9 @@ export function AdminMoneyPacksPanel() {
                     <ChevronDown className="h-3.5 w-3.5 text-brand-gold" />
                   </>
                 )}
-              </span>
+              </button>
             </div>
-          </button>
+          </div>
 
           {showPipelineJobs && (
             <div className="max-h-72 space-y-3 overflow-y-auto border-t hairline-border p-4 sm:p-5">
@@ -1448,7 +1584,8 @@ export function AdminMoneyPacksPanel() {
               const pct = total > 0 ? Math.min(100, Math.round((sent / total) * 100)) : 0;
               const statusUpper = String(job.status || 'UNKNOWN').toUpperCase();
               const isStoppable = ['RUNNING', 'SCHEDULED', 'PAUSED'].includes(statusUpper);
-              const recipientLabel = (job.target || job.targetLabel || 'recipient').replace(/^@/, '');
+              const recipientDisplay = formatJobRecipient(job, orderUsernameByCode);
+              const recipientForReceipt = recipientDisplay.replace(/^@/, '');
               const recentLogs = (job.logs || []).slice(-2);
               const jobDesc = getJobDescription(job);
               const codeKey = `live:${sender.user}:${job.id}`;
@@ -1468,7 +1605,7 @@ export function AdminMoneyPacksPanel() {
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="font-heading text-xs tracking-[0.14em] text-brand-cream">
                           @{sender.user} &rarr;{' '}
-                          <span className="text-brand-gold">@{recipientLabel}</span>
+                          <span className="text-brand-gold">{recipientDisplay}</span>
                         </span>
                         <span
                           className={cn(
@@ -1512,9 +1649,9 @@ export function AdminMoneyPacksPanel() {
                         size="sm"
                         onClick={() =>
                           setActiveReceipt({
-                            title: 'LagosLife Transfer Proof',
-                            reference: `JOB-${job.id.slice(0, 8).toUpperCase()}`,
-                            recipient: recipientLabel,
+                            title: 'VATAR Treasury Transfer Receipt',
+                            reference: formatJobReceiptReference(job),
+                            recipient: recipientForReceipt,
                             senders: [sender.user],
                             totalAmount: total,
                             sentAmount: sent,
@@ -1530,6 +1667,15 @@ export function AdminMoneyPacksPanel() {
                         <Receipt className="h-3.5 w-3.5 text-brand-gold" />
                         Receipt
                       </Button>
+                      <button
+                        type="button"
+                        onClick={() => void handleClearSingleJob(sender, job)}
+                        className="inline-flex cursor-pointer items-center gap-1 border hairline-border bg-brand-black px-2.5 py-1.5 font-heading text-[0.65rem] tracking-[0.14em] text-brand-muted uppercase hover:border-rose-400 hover:text-rose-300"
+                        title="Remove from list"
+                      >
+                        <X className="h-3 w-3" />
+                        Clear
+                      </button>
                     </div>
                   </div>
 
@@ -1932,7 +2078,7 @@ export function AdminMoneyPacksPanel() {
         >
           <span className="flex items-center gap-2 font-heading text-xs tracking-[0.18em] text-brand-cream uppercase">
             <Settings className="h-4 w-4 text-brand-gold" />
-            Payout Bank Account &amp; WhatsApp Settings
+            Payout Bank, Currency Prices (1T / 500B) &amp; WhatsApp Settings
             {!settings?.account_number && (
               <span className="border border-brand-gold/50 bg-brand-gold/15 px-2 py-0.5 text-[0.6rem] text-brand-gold">
                 Setup Needed
@@ -1951,6 +2097,36 @@ export function AdminMoneyPacksPanel() {
             onSubmit={(e) => void handleSaveSettings(e)}
             className="grid gap-4 border-t hairline-border p-5 sm:grid-cols-2"
           >
+            <div>
+              <label className="block font-heading text-[0.65rem] tracking-[0.18em] text-brand-gold uppercase">
+                1T Price (₦ Naira)
+              </label>
+              <input
+                type="number"
+                min={100}
+                required
+                value={ratePerTrillion}
+                onChange={(e) => setRatePerTrillion(e.target.value)}
+                placeholder="1950"
+                className="mt-1.5 w-full border border-brand-gold/45 bg-brand-black px-3 py-2 font-mono text-sm text-brand-white focus:border-brand-gold focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label className="block font-heading text-[0.65rem] tracking-[0.18em] text-brand-gold uppercase">
+                500B Price (₦ Naira)
+              </label>
+              <input
+                type="number"
+                min={50}
+                required
+                value={halfTrillionRate}
+                onChange={(e) => setHalfTrillionRate(e.target.value)}
+                placeholder="1000"
+                className="mt-1.5 w-full border border-brand-gold/45 bg-brand-black px-3 py-2 font-mono text-sm text-brand-white focus:border-brand-gold focus:outline-none"
+              />
+            </div>
+
             <div>
               <label className="block font-heading text-[0.65rem] tracking-[0.18em] text-brand-cream uppercase">
                 Bank Name

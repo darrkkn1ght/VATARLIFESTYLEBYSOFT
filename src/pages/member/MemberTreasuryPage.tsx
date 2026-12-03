@@ -14,6 +14,7 @@ import {
   ShieldCheck,
   Sparkles,
   Square,
+  Trash2,
   Users,
   Wallet,
   X,
@@ -28,10 +29,14 @@ import { Button } from '@/components/ui/Button';
 import { supabase } from '@/lib/supabase/client';
 import {
   detectLivePartyEvents,
+  dismissTreasuryJobIds,
   fetchTreasuryStatus,
+  formatJobReceiptReference,
+  formatJobRecipient,
   formatNaira,
   getJobDescription,
   importLagosLifeCookie,
+  loadDismissedJobIds,
   loginLagosLife,
   logoutTreasury,
   parseNairaAmount,
@@ -109,6 +114,10 @@ export function MemberTreasuryPage() {
   );
   const [account, setAccount] = useState<TreasuryAccount | null>(null);
   const [jobs, setJobs] = useState<TreasuryJob[]>([]);
+  const [dismissedJobIds, setDismissedJobIds] = useState<Set<string>>(() =>
+    loadDismissedJobIds(),
+  );
+  const visibleJobs = jobs.filter((j) => !dismissedJobIds.has(j.id));
   const [statusMessage, setStatusMessage] = useState<{
     type: 'success' | 'error' | 'info';
     text: string;
@@ -221,7 +230,7 @@ export function MemberTreasuryPage() {
     return () => window.clearInterval(id);
   }, [cooldownSecondsLeft]);
 
-  const hasActiveJob = jobs.some((j) =>
+  const hasActiveJob = visibleJobs.some((j) =>
     ['RUNNING', 'SCHEDULED', 'PAUSED'].includes(String(j.status || '').toUpperCase()),
   );
 
@@ -1435,14 +1444,42 @@ export function MemberTreasuryPage() {
 
           {/* Live Transfer Queue */}
           <div className="border hairline-border bg-brand-charcoal p-6 sm:p-8">
-            <div className="flex items-center justify-between gap-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <h3 className="font-heading text-base font-semibold tracking-[0.12em] text-brand-white uppercase">
-                Live Settlement Queue ({jobs.length})
+                Live Settlement Queue ({visibleJobs.length})
               </h3>
-              <span className="font-body text-xs text-brand-muted">Auto-syncs every 3s</span>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-body text-xs text-brand-muted">Auto-syncs every 3s</span>
+                {visibleJobs.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      if (token) {
+                        await Promise.allSettled(
+                          visibleJobs
+                            .filter((j) =>
+                              ['RUNNING', 'PAUSED', 'SCHEDULED'].includes(
+                                String(j.status || '').toUpperCase(),
+                              ),
+                            )
+                            .map((j) => stopTransferJob(token, j.id)),
+                        );
+                      }
+                      setDismissedJobIds(
+                        dismissTreasuryJobIds(visibleJobs.map((j) => j.id)),
+                      );
+                      notify(`Cleared ${visibleJobs.length} item(s) from the transfer list.`, 'success');
+                    }}
+                    className="inline-flex cursor-pointer items-center gap-1 border border-rose-500/60 bg-rose-950/50 px-2.5 py-1 font-heading text-[0.65rem] tracking-[0.14em] text-rose-200 uppercase hover:border-rose-400"
+                  >
+                    <Trash2 className="h-3 w-3" />
+                    Clear All
+                  </button>
+                )}
+              </div>
             </div>
 
-            {jobs.length === 0 ? (
+            {visibleJobs.length === 0 ? (
               <div className="mt-6 flex flex-col items-center justify-center border hairline-border bg-brand-black/60 px-6 py-10 text-center">
                 <Clock className="h-6 w-6 text-brand-muted" />
                 <p className="mt-2 font-body text-sm text-brand-muted">
@@ -1451,11 +1488,12 @@ export function MemberTreasuryPage() {
               </div>
             ) : (
               <div className="mt-5 space-y-4">
-                {jobs.map((job) => {
+                {visibleJobs.map((job) => {
                   const delivered = Math.max(0, (job.total || 0) - (job.remaining || 0));
                   const pct = job.total > 0 ? Math.min(100, Math.round((delivered / job.total) * 100)) : 0;
                   const recentLogs = (job.logs || []).slice(-4);
                   const jobDesc = getJobDescription(job);
+                  const recipientDisplay = formatJobRecipient(job);
                   return (
                     <div
                       key={job.id}
@@ -1464,7 +1502,7 @@ export function MemberTreasuryPage() {
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div>
                           <p className="font-body text-sm font-semibold text-brand-white">
-                            {job.targetLabel || job.target}
+                            {recipientDisplay}
                           </p>
                           <p className="font-mono text-xs text-brand-muted">
                             {formatNaira(delivered)} / {formatNaira(job.total)} ({pct}%)
@@ -1518,8 +1556,8 @@ export function MemberTreasuryPage() {
                             onClick={() =>
                               setActiveReceipt({
                                 title: 'VATAR Treasury Transfer Receipt',
-                                reference: `TRS-${job.id.slice(0, 8).toUpperCase()}`,
-                                recipient: (job.targetLabel || job.target || 'recipient').replace(/^@/, ''),
+                                reference: formatJobReceiptReference(job),
+                                recipient: recipientDisplay.replace(/^@/, ''),
                                 senders: account?.user ? [account.user] : [],
                                 totalAmount: Number(job.total || 0),
                                 sentAmount: delivered,
@@ -1538,6 +1576,24 @@ export function MemberTreasuryPage() {
                             <Receipt className="h-3.5 w-3.5 text-brand-gold" />
                             Receipt
                           </Button>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              if (
+                                token &&
+                                ['RUNNING', 'PAUSED', 'SCHEDULED'].includes(
+                                  String(job.status || '').toUpperCase(),
+                                )
+                              ) {
+                                await stopTransferJob(token, job.id).catch(() => {});
+                              }
+                              setDismissedJobIds(dismissTreasuryJobIds([job.id]));
+                            }}
+                            className="inline-flex cursor-pointer items-center gap-1 border hairline-border bg-brand-charcoal px-2.5 py-1.5 font-heading text-[0.65rem] tracking-[0.14em] text-brand-muted uppercase hover:border-rose-400 hover:text-rose-300"
+                          >
+                            <X className="h-3 w-3" />
+                            Clear
+                          </button>
                         </div>
                       </div>
 

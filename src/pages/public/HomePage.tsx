@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   ArrowRight,
   CheckCircle2,
@@ -20,6 +20,7 @@ import { ACTIVE_SOCIAL_CHANNELS, WHATSAPP_CHANNEL } from '@/config/socials';
 import { useAuth } from '@/features/auth/hooks/useAuth';
 import {
   calculateTrillionQuoteNgn,
+  fetchPublicMoneyPackRates,
   formatTrillionLabel,
   HALF_TRILLION_RATE_NGN,
   LIVE_RATE_NGN_PER_TRILLION,
@@ -57,10 +58,28 @@ export function HomePage() {
   const navigate = useNavigate();
   const { isAuthenticated, isApprovedMember, isAdmin, profile } = useAuth();
   const [trillionsInput, setTrillionsInput] = useState<string>('0.5');
+  const [rate1T, setRate1T] = useState<number>(LIVE_RATE_NGN_PER_TRILLION);
+  const [rate500B, setRate500B] = useState<number>(HALF_TRILLION_RATE_NGN);
+
+  useEffect(() => {
+    let active = true;
+    void fetchPublicMoneyPackRates().then((res) => {
+      if (active) {
+        setRate1T(res.ratePerTrillionNgn);
+        setRate500B(res.halfTrillionRateNgn);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const parsedT = normalizeTrillions(trillionsInput);
   const displayLabel = formatTrillionLabel(parsedT);
-  const { finalPrice } = calculateTrillionQuoteNgn(parsedT, 0);
+  const { finalPrice } = calculateTrillionQuoteNgn(parsedT, 0, {
+    perTrillionNgn: rate1T,
+    halfTrillionNgn: rate500B,
+  });
   const portalHref = isAdmin
     ? ROUTES.admin
     : isApprovedMember
@@ -141,7 +160,7 @@ export function HomePage() {
                     Live Rate
                   </p>
                   <p className="mt-1 font-heading text-sm font-semibold text-brand-white sm:text-base">
-                    ₦{LIVE_RATE_NGN_PER_TRILLION.toLocaleString()} / 1T
+                    ₦{rate1T.toLocaleString()} / 1T
                   </p>
                 </div>
                 <div>
@@ -149,7 +168,7 @@ export function HomePage() {
                     Minimum Order
                   </p>
                   <p className="mt-1 font-heading text-sm font-semibold text-brand-gold sm:text-base">
-                    500B (₦{HALF_TRILLION_RATE_NGN.toLocaleString()})
+                    500B (₦{rate500B.toLocaleString()})
                   </p>
                 </div>
                 <div>
@@ -171,7 +190,7 @@ export function HomePage() {
                 </span>
                 <span className="inline-flex items-center gap-1.5 border border-brand-gold/40 bg-brand-gold/15 px-2.5 py-1 font-mono text-xs text-brand-gold">
                   <Sparkles className="h-3 w-3" aria-hidden="true" />
-                  ₦{LIVE_RATE_NGN_PER_TRILLION.toLocaleString()} / 1T
+                  ₦{rate1T.toLocaleString()} / 1T
                 </span>
               </div>
 

@@ -377,6 +377,8 @@ export type MoneyPackSettingsRecord = {
   whatsapp_number: string;
   telegram_url: string;
   is_enabled: boolean;
+  rate_per_trillion_ngn?: number;
+  half_trillion_rate_ngn?: number;
   updated_by: string | null;
   created_at: string;
   updated_at: string;
@@ -1056,8 +1058,18 @@ export type Database = {
           p_whatsapp_number: string;
           p_telegram_url?: string;
           p_is_enabled?: boolean;
+          p_rate_per_trillion_ngn?: number | null;
+          p_half_trillion_rate_ngn?: number | null;
         };
         Returns: MoneyPackSettingsRecord;
+      };
+      get_public_money_pack_rates: {
+        Args: Record<string, never>;
+        Returns: {
+          rate_per_trillion_ngn: number;
+          half_trillion_rate_ngn: number;
+          is_enabled: boolean;
+        };
       };
       get_pending_money_pack_count: {
         Args: Record<string, never>;

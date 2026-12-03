@@ -144,7 +144,12 @@ export function MemberMoneyPacksSection() {
   const parsedT = normalizeTrillions(trillionsInput);
   const displayLabel = formatTrillionLabel(parsedT);
   const activeDiscount = vip?.discount_percent ?? 0;
-  const quote = calculateTrillionQuoteNgn(parsedT, activeDiscount);
+  const activeRate1T = settings?.rate_per_trillion_ngn ?? LIVE_RATE_NGN_PER_TRILLION;
+  const activeRate500B = settings?.half_trillion_rate_ngn ?? HALF_TRILLION_RATE_NGN;
+  const quote = calculateTrillionQuoteNgn(parsedT, activeDiscount, {
+    perTrillionNgn: activeRate1T,
+    halfTrillionNgn: activeRate500B,
+  });
 
   const copyText = async (label: string, value: string) => {
     try {
@@ -539,7 +544,7 @@ export function MemberMoneyPacksSection() {
                 1. Choose your amount
               </h2>
               <span className="font-mono text-xs text-brand-gold">
-                ₦{LIVE_RATE_NGN_PER_TRILLION.toLocaleString()} / 1T
+                ₦{activeRate1T.toLocaleString()} / 1T
               </span>
             </div>
 
@@ -600,8 +605,8 @@ export function MemberMoneyPacksSection() {
             </div>
 
             <p className="mt-2 font-body text-xs text-brand-muted">
-              Minimum 500B (0.5T = ₦{HALF_TRILLION_RATE_NGN.toLocaleString()}) &bull; Standard
-              rate ₦{LIVE_RATE_NGN_PER_TRILLION.toLocaleString()} / 1T &bull; Max{' '}
+              Minimum 500B (0.5T = ₦{activeRate500B.toLocaleString()}) &bull; Standard
+              rate ₦{activeRate1T.toLocaleString()} / 1T &bull; Max{' '}
               {MAX_ORDER_TRILLIONS}T per order
             </p>
           </div>

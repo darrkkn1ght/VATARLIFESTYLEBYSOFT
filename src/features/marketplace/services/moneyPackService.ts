@@ -9,8 +9,8 @@ import type {
   VipUpgradeRequestRecord,
 } from '@/lib/supabase/database.types';
 
-export const LIVE_RATE_NGN_PER_TRILLION = 1500;
-export const HALF_TRILLION_RATE_NGN = 800; // 500B (0.5T) minimum rate
+export const LIVE_RATE_NGN_PER_TRILLION = 1950;
+export const HALF_TRILLION_RATE_NGN = 1000; // 500B (0.5T) minimum rate
 export const MIN_ORDER_TRILLIONS = 0.5;
 export const MAX_ORDER_TRILLIONS = 1000;
 export const TRILLION_PRESETS = [0.5, 1, 5, 10, 50, 100] as const;
@@ -70,11 +70,14 @@ export const VIP_TIERS: readonly VipTierConfig[] = [
 export function calculateTrillionQuoteNgn(
   trillions: number,
   discountPercent = 0,
+  customRates?: { perTrillionNgn?: number; halfTrillionNgn?: number },
 ): { basePrice: number; finalPrice: number; savings: number } {
   const safeT = normalizeTrillions(trillions);
   const wholeT = Math.floor(safeT);
   const hasHalf = safeT - wholeT >= 0.5;
-  const basePrice = wholeT * LIVE_RATE_NGN_PER_TRILLION + (hasHalf ? HALF_TRILLION_RATE_NGN : 0);
+  const rate1T = customRates?.perTrillionNgn ?? LIVE_RATE_NGN_PER_TRILLION;
+  const rate500B = customRates?.halfTrillionNgn ?? HALF_TRILLION_RATE_NGN;
+  const basePrice = wholeT * rate1T + (hasHalf ? rate500B : 0);
   const finalPrice = Math.round((basePrice * (100 - discountPercent)) / 100);
   return { basePrice, finalPrice, savings: basePrice - finalPrice };
 }
@@ -111,16 +114,16 @@ export interface MoneyPackTier {
 }
 
 export const OFFICIAL_MONEY_PACKS: readonly MoneyPackTier[] = [
-  { code: '100B', label: '100B', inGameAmount: 100_000_000_000, priceNgn: 400 },
-  { code: '200B', label: '200B', inGameAmount: 200_000_000_000, priceNgn: 700 },
-  { code: '300B', label: '300B', inGameAmount: 300_000_000_000, priceNgn: 1000 },
-  { code: '400B', label: '400B', inGameAmount: 400_000_000_000, priceNgn: 1300 },
-  { code: '500B', label: '500B', inGameAmount: 500_000_000_000, priceNgn: 1500, popular: true },
-  { code: '600B', label: '600B', inGameAmount: 600_000_000_000, priceNgn: 1800 },
-  { code: '700B', label: '700B', inGameAmount: 700_000_000_000, priceNgn: 2000 },
-  { code: '800B', label: '800B', inGameAmount: 800_000_000_000, priceNgn: 2400 },
-  { code: '900B', label: '900B', inGameAmount: 900_000_000_000, priceNgn: 2600 },
-  { code: '1T', label: '1T', inGameAmount: 1_000_000_000_000, priceNgn: 2900, popular: true },
+  { code: '100B', label: '100B', inGameAmount: 100_000_000_000, priceNgn: 200 },
+  { code: '200B', label: '200B', inGameAmount: 200_000_000_000, priceNgn: 400 },
+  { code: '300B', label: '300B', inGameAmount: 300_000_000_000, priceNgn: 600 },
+  { code: '400B', label: '400B', inGameAmount: 400_000_000_000, priceNgn: 800 },
+  { code: '500B', label: '500B', inGameAmount: 500_000_000_000, priceNgn: 1000, popular: true },
+  { code: '600B', label: '600B', inGameAmount: 600_000_000_000, priceNgn: 1200 },
+  { code: '700B', label: '700B', inGameAmount: 700_000_000_000, priceNgn: 1400 },
+  { code: '800B', label: '800B', inGameAmount: 800_000_000_000, priceNgn: 1600 },
+  { code: '900B', label: '900B', inGameAmount: 900_000_000_000, priceNgn: 1800 },
+  { code: '1T', label: '1T', inGameAmount: 1_000_000_000_000, priceNgn: 1950, popular: true },
 ] as const;
 
 export const MONEY_PACK_STATUS_LABELS: Record<MoneyPackOrderStatus, string> = {
@@ -341,6 +344,29 @@ export async function adminUpdateMoneyPackOrder(params: {
   return { order: data, error: null };
 }
 
+export async function fetchPublicMoneyPackRates(): Promise<{
+  ratePerTrillionNgn: number;
+  halfTrillionRateNgn: number;
+}> {
+  if (!supabase) {
+    return {
+      ratePerTrillionNgn: LIVE_RATE_NGN_PER_TRILLION,
+      halfTrillionRateNgn: HALF_TRILLION_RATE_NGN,
+    };
+  }
+  const { data, error } = await supabase.rpc('get_public_money_pack_rates');
+  if (error || !data) {
+    return {
+      ratePerTrillionNgn: LIVE_RATE_NGN_PER_TRILLION,
+      halfTrillionRateNgn: HALF_TRILLION_RATE_NGN,
+    };
+  }
+  return {
+    ratePerTrillionNgn: Number(data.rate_per_trillion_ngn ?? LIVE_RATE_NGN_PER_TRILLION),
+    halfTrillionRateNgn: Number(data.half_trillion_rate_ngn ?? HALF_TRILLION_RATE_NGN),
+  };
+}
+
 export async function adminUpdateMoneyPackSettings(params: {
   bankName: string;
   accountNumber: string;
@@ -348,6 +374,8 @@ export async function adminUpdateMoneyPackSettings(params: {
   whatsappNumber: string;
   telegramUrl: string;
   isEnabled: boolean;
+  ratePerTrillionNgn?: number;
+  halfTrillionRateNgn?: number;
 }): Promise<{ settings: MoneyPackSettingsRecord | null; error: string | null }> {
   if (!supabase) return { settings: null, error: 'Supabase is not configured.' };
   const { data, error } = await supabase.rpc('admin_update_money_pack_settings', {
@@ -357,6 +385,12 @@ export async function adminUpdateMoneyPackSettings(params: {
     p_whatsapp_number: params.whatsappNumber.trim(),
     p_telegram_url: params.telegramUrl.trim() || 'https://t.me/VatarLifeStyleBySoft',
     p_is_enabled: params.isEnabled,
+    ...(typeof params.ratePerTrillionNgn === 'number'
+      ? { p_rate_per_trillion_ngn: Math.round(params.ratePerTrillionNgn) }
+      : {}),
+    ...(typeof params.halfTrillionRateNgn === 'number'
+      ? { p_half_trillion_rate_ngn: Math.round(params.halfTrillionRateNgn) }
+      : {}),
   });
 
   if (error) {

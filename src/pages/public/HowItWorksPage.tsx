@@ -17,6 +17,10 @@ import {
 } from 'lucide-react';
 import { PageContainer } from '@/components/layout/PageContainer';
 import { Button } from '@/components/ui/Button';
+import {
+  HALF_TRILLION_RATE_NGN,
+  LIVE_RATE_NGN_PER_TRILLION,
+} from '@/features/marketplace/services/moneyPackService';
 import { cn } from '@/lib/utilities/cn';
 import { ROUTES } from '@/routes/paths';
 
@@ -102,8 +106,10 @@ export function HowItWorksPage() {
                 1. Soft&apos;s Official Currency Store
               </h3>
               <p className="mt-1.5 font-body text-xs leading-relaxed text-brand-muted">
-                100% dedicated to Official LagosLife Currency (500B = ₦800 min, ₦1,500 / 1T)
-                and VIP Discount Memberships (Gold 5% up to Elite 20% off).
+                100% dedicated to Official LagosLife Currency (500B = ₦
+                {HALF_TRILLION_RATE_NGN.toLocaleString()} min, ₦
+                {LIVE_RATE_NGN_PER_TRILLION.toLocaleString()} / 1T) and VIP Discount
+                Memberships (Gold 5% up to Elite 20% off).
               </p>
             </div>
 
