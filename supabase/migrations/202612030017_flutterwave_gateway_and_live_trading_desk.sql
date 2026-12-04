@@ -787,7 +787,7 @@ CREATE OR REPLACE FUNCTION public.verify_flutterwave_payment(
 RETURNS JSONB
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = 'extensions, public'
+SET search_path = extensions, public
 AS $$
 DECLARE
   v_clean_tx_id TEXT := regexp_replace(trim(COALESCE(p_transaction_id, '')), '[^0-9A-Za-z_-]', '', 'g');
@@ -829,16 +829,16 @@ BEGIN
   -- Authoritative server-to-server verification call to Flutterwave v3 API
   SELECT status, content
   INTO v_http_status, v_raw_body
-  FROM http((
+  FROM extensions.http((
     'GET',
     'https://api.flutterwave.com/v3/transactions/' || v_clean_tx_id || '/verify',
     ARRAY[
-      http_header('Authorization', 'Bearer ' || v_secret_key),
-      http_header('Accept', 'application/json')
+      extensions.http_header('Authorization', 'Bearer ' || v_secret_key),
+      extensions.http_header('Accept', 'application/json')
     ],
     NULL,
     NULL
-  )::http_request);
+  )::extensions.http_request);
 
   IF v_http_status <> 200 THEN
     RAISE EXCEPTION 'Flutterwave verification failed (HTTP %). Please wait a moment and click Verify again.', v_http_status;

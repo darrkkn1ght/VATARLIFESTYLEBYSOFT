@@ -231,7 +231,9 @@ export function MemberTreasuryPage() {
   }, [cooldownSecondsLeft]);
 
   const hasActiveJob = visibleJobs.some((j) =>
-    ['RUNNING', 'SCHEDULED', 'PAUSED'].includes(String(j.status || '').toUpperCase()),
+    ['RUNNING', 'SCHEDULED', 'PAUSED', 'WAITING_2FA', 'WAITING_PIN'].includes(
+      String(j.status || '').toUpperCase(),
+    ),
   );
 
   useEffect(() => {
@@ -1455,7 +1457,7 @@ export function MemberTreasuryPage() {
                         await Promise.allSettled(
                           visibleJobs
                             .filter((j) =>
-                              ['RUNNING', 'PAUSED', 'SCHEDULED'].includes(
+                              ['RUNNING', 'PAUSED', 'SCHEDULED', 'WAITING_2FA', 'WAITING_PIN'].includes(
                                 String(j.status || '').toUpperCase(),
                               ),
                             )
@@ -1532,6 +1534,8 @@ export function MemberTreasuryPage() {
                           )}
                           {(job.status === 'RUNNING' ||
                             job.status === 'PAUSED' ||
+                            job.status === 'WAITING_2FA' ||
+                            job.status === 'WAITING_PIN' ||
                             job.status === 'SCHEDULED') && (
                             <Button
                               size="sm"
@@ -1578,7 +1582,7 @@ export function MemberTreasuryPage() {
                             onClick={async () => {
                               if (
                                 token &&
-                                ['RUNNING', 'PAUSED', 'SCHEDULED'].includes(
+                                ['RUNNING', 'PAUSED', 'SCHEDULED', 'WAITING_2FA', 'WAITING_PIN'].includes(
                                   String(job.status || '').toUpperCase(),
                                 )
                               ) {
@@ -1601,7 +1605,9 @@ export function MemberTreasuryPage() {
                         />
                       </div>
 
-                      {job.needsTwoStep && job.status === 'PAUSED' && (
+                      {((job.needsTwoStep && job.status === 'PAUSED') ||
+                        job.status === 'WAITING_2FA' ||
+                        job.status === 'WAITING_PIN') && (
                         <div className="space-y-2 border border-brand-gold/50 bg-brand-charcoal/80 p-3">
                           <div className="flex items-center gap-2 font-body text-xs font-semibold text-brand-gold">
                             <KeyRound className="h-4 w-4 shrink-0" />

@@ -325,11 +325,13 @@ export function AdminMoneyPacksPanel() {
 
   const pausedIncompleteJobs = useMemo(
     () =>
-      allPipelineJobs.filter(
-        ({ job }) =>
-          String(job.status || '').toUpperCase() === 'PAUSED' &&
-          Number(job.remaining || 0) > 0,
-      ),
+      allPipelineJobs.filter(({ job }) => {
+        const st = String(job.status || '').toUpperCase();
+        return (
+          ['PAUSED', 'WAITING_2FA', 'WAITING_PIN'].includes(st) &&
+          Number(job.remaining || 0) > 0
+        );
+      }),
     [allPipelineJobs],
   );
 
@@ -403,7 +405,7 @@ export function AdminMoneyPacksPanel() {
   const handleClearSingleJob = async (sender: LiveSenderAccount, job: TreasuryJob) => {
     setStoppingJobId(job.id);
     const statusUpper = String(job.status || '').toUpperCase();
-    if (['RUNNING', 'SCHEDULED', 'PAUSED'].includes(statusUpper)) {
+    if (['RUNNING', 'SCHEDULED', 'PAUSED', 'WAITING_2FA', 'WAITING_PIN'].includes(statusUpper)) {
       await stopTransferJob(sender.token, job.id).catch(() => {});
     }
     const updated = dismissTreasuryJobIds([job.id]);
@@ -444,7 +446,7 @@ export function AdminMoneyPacksPanel() {
     await Promise.allSettled(
       targets
         .filter(({ job }) =>
-          ['RUNNING', 'SCHEDULED', 'PAUSED'].includes(
+          ['RUNNING', 'SCHEDULED', 'PAUSED', 'WAITING_2FA', 'WAITING_PIN'].includes(
             String(job.status || '').toUpperCase(),
           ),
         )
@@ -1269,20 +1271,33 @@ export function AdminMoneyPacksPanel() {
                   <p className="font-mono text-[11px] text-amber-200/90">{lastLog}</p>
                 )}
 
-                {job.needsTwoStep && (
+                {(job.needsTwoStep ||
+                  ['WAITING_2FA', 'WAITING_PIN'].includes(
+                    String(job.status || '').toUpperCase(),
+                  )) && (
                   <div className="flex flex-wrap items-center gap-2 border-t hairline-border pt-2.5">
                     <KeyRound className="h-3.5 w-3.5 text-brand-gold" />
                     <span className="text-brand-cream">
-                      Enter {job.twoStepType === 'pin' ? '4-digit PIN' : '6-digit 2FA'} for @
-                      {sender.user}:
+                      Enter{' '}
+                      {job.twoStepType === 'pin' ||
+                      String(job.status || '').toUpperCase() === 'WAITING_PIN'
+                        ? '4-digit PIN'
+                        : '6-digit 2FA'}{' '}
+                      for @{sender.user}:
                     </span>
                     <input
                       type="text"
+                      inputMode="numeric"
                       value={twoStepCodes[codeKey] || ''}
                       onChange={(e) =>
                         setTwoStepCodes((prev) => ({ ...prev, [codeKey]: e.target.value }))
                       }
-                      placeholder={job.twoStepType === 'pin' ? 'PIN (auto-saves)' : '6-digit 2FA'}
+                      placeholder={
+                        job.twoStepType === 'pin' ||
+                        String(job.status || '').toUpperCase() === 'WAITING_PIN'
+                          ? 'PIN (auto-saves)'
+                          : '6-digit 2FA code'
+                      }
                       className="border hairline-border bg-brand-charcoal px-2.5 py-1 text-xs text-brand-white focus:border-brand-gold focus:outline-none"
                     />
                     <Button
@@ -1780,7 +1795,17 @@ export function AdminMoneyPacksPanel() {
               const sent = Math.max(0, total - remaining);
               const pct = total > 0 ? Math.min(100, Math.round((sent / total) * 100)) : 0;
               const statusUpper = String(job.status || 'UNKNOWN').toUpperCase();
-              const isStoppable = ['RUNNING', 'SCHEDULED', 'PAUSED'].includes(statusUpper);
+              const isStoppable = [
+                'RUNNING',
+                'SCHEDULED',
+                'PAUSED',
+                'WAITING_2FA',
+                'WAITING_PIN',
+              ].includes(statusUpper);
+              const needsCodeInput =
+                Boolean(job.needsTwoStep) ||
+                statusUpper === 'WAITING_2FA' ||
+                statusUpper === 'WAITING_PIN';
               const recipientDisplay = formatJobRecipient(job, orderUsernameByCode);
               const recipientForReceipt = recipientDisplay.replace(/^@/, '');
               const recentLogs = (job.logs || []).slice(-2);
@@ -1909,19 +1934,27 @@ export function AdminMoneyPacksPanel() {
                   )}
 
                   {/* Inline PIN / 2FA Resume */}
-                  {job.needsTwoStep && (
+                  {needsCodeInput && (
                     <div className="mt-3 flex flex-wrap items-center gap-2 border-t hairline-border pt-3 text-xs">
                       <KeyRound className="h-3.5 w-3.5 text-brand-gold" />
                       <span className="text-brand-cream">
-                        Needs {job.twoStepType || 'PIN/2FA'}:
+                        Needs{' '}
+                        {job.twoStepType ||
+                          (statusUpper === 'WAITING_PIN' ? 'PIN' : '6-Digit 2FA Code')}
+                        :
                       </span>
                       <input
                         type="text"
+                        inputMode="numeric"
                         value={twoStepCodes[codeKey] || ''}
                         onChange={(e) =>
                           setTwoStepCodes((prev) => ({ ...prev, [codeKey]: e.target.value }))
                         }
-                        placeholder="Enter PIN / 2FA"
+                        placeholder={
+                          statusUpper === 'WAITING_PIN' || job.twoStepType === 'pin'
+                            ? 'Enter 4-digit PIN'
+                            : 'Enter 6-digit 2FA code'
+                        }
                         className="border hairline-border bg-brand-charcoal px-2.5 py-1 text-xs text-brand-white focus:border-brand-gold focus:outline-none"
                       />
                       <Button
@@ -1929,7 +1962,7 @@ export function AdminMoneyPacksPanel() {
                         size="sm"
                         onClick={() => void handleResumeLiveJobCode(sender, job)}
                       >
-                        Resume
+                        Verify &amp; Resume
                       </Button>
                     </div>
                   )}
