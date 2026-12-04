@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   AlertCircle,
   ArrowDownRight,
@@ -79,6 +79,7 @@ export function ExchangePage() {
   const [loading, setLoading] = useState(true);
 
   const [activeTab, setActiveTab] = useState<'buy' | 'sell' | 'wallet'>('buy');
+  const tradePanelRef = useRef<HTMLDivElement | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -494,7 +495,15 @@ export function ExchangePage() {
                 <Button
                   variant="primary"
                   size="sm"
-                  onClick={() => setActiveTab('wallet')}
+                  onClick={() => {
+                    setActiveTab('wallet');
+                    window.setTimeout(() => {
+                      tradePanelRef.current?.scrollIntoView({
+                        behavior: 'smooth',
+                        block: 'start',
+                      });
+                    }, 50);
+                  }}
                 >
                   Top Up
                 </Button>
@@ -742,7 +751,10 @@ export function ExchangePage() {
           </div>
 
           {/* RIGHT: TRADING TERMINAL */}
-          <div className="border border-brand-gold/45 bg-brand-charcoal/85 p-5 sm:p-6 lg:col-span-5">
+          <div
+            ref={tradePanelRef}
+            className="scroll-mt-24 border border-brand-gold/45 bg-brand-charcoal/85 p-5 sm:p-6 lg:col-span-5"
+          >
             <div className="grid grid-cols-3 border hairline-border bg-brand-black p-1">
               <button
                 type="button"

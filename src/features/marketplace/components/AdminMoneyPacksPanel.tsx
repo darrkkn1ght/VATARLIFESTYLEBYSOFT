@@ -176,8 +176,8 @@ export function AdminMoneyPacksPanel() {
   >({});
   const [twoStepCodes, setTwoStepCodes] = useState<Record<string, string>>({});
 
-  // Filter: active queue vs all history
-  const [filterMode, setFilterMode] = useState<'pending' | 'all'>('pending');
+  // Filter: active auto-queue vs unpaid checkouts vs all history
+  const [filterMode, setFilterMode] = useState<'pending' | 'unpaid' | 'all'>('pending');
 
   // Collapsible Payout Settings
   const [showSettings, setShowSettings] = useState(false);
@@ -570,11 +570,35 @@ export function AdminMoneyPacksPanel() {
 
   const pendingOrders = useMemo(() => {
     const sendingList = orders.filter((o) => o.status === 'sending');
-    const manualList = orders.filter(
-      (o) => o.status === 'payment_submitted' || o.status === 'awaiting_payment',
-    );
+    const manualList = orders.filter((o) => o.status === 'payment_submitted');
     return [...sendingList, ...paidQueuedOrders, ...manualList];
   }, [orders, paidQueuedOrders]);
+
+  const unpaidOrders = useMemo(
+    () => orders.filter((o) => o.status === 'awaiting_payment'),
+    [orders],
+  );
+
+  const nextQueuedOrder = paidQueuedOrders[0] ?? null;
+  const waitingForInventory =
+    Boolean(nextQueuedOrder) &&
+    totalAvailableBalance < (nextQueuedOrder?.in_game_amount ?? 0);
+
+  // Auto-poll sender balances every 10s when paid orders are waiting for inventory so
+  // Auto-Disburse resumes automatically the moment Soft tops up his LagosLife account!
+  useEffect(() => {
+    if (!autoDisburse || paidQueuedOrders.length === 0 || hasActivePipelineJob) return;
+    let active = true;
+    const timer = window.setInterval(() => {
+      void refreshAllLiveSenders().then((live) => {
+        if (active) setSenders(live);
+      });
+    }, 10_000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [autoDisburse, hasActivePipelineJob, paidQueuedOrders.length]);
 
   const handleToggleAutoDisburse = () => {
     setAutoDisburse((prev) => {
@@ -622,7 +646,12 @@ export function AdminMoneyPacksPanel() {
     [vipRequests],
   );
 
-  const visibleOrders = filterMode === 'pending' ? pendingOrders : orders;
+  const visibleOrders =
+    filterMode === 'pending'
+      ? pendingOrders
+      : filterMode === 'unpaid'
+        ? unpaidOrders
+        : orders;
 
   const handleToggleSender = (senderUser: string) => {
     const stored = loadStoredSenders().map((s) =>
@@ -1952,7 +1981,19 @@ export function AdminMoneyPacksPanel() {
                   : 'hairline-border text-brand-muted',
               )}
             >
-              Pending ({pendingOrders.length})
+              Paid &amp; Queue ({pendingOrders.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setFilterMode('unpaid')}
+              className={cn(
+                'cursor-pointer border px-3 py-1.5 font-heading text-[0.68rem] tracking-[0.16em] uppercase',
+                filterMode === 'unpaid'
+                  ? 'border-brand-gold bg-brand-gold/15 text-brand-gold'
+                  : 'hairline-border text-brand-muted',
+              )}
+            >
+              Unpaid ({unpaidOrders.length})
             </button>
             <button
               type="button"
@@ -1969,18 +2010,36 @@ export function AdminMoneyPacksPanel() {
           </div>
         </div>
 
+        {waitingForInventory && nextQueuedOrder && (
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border border-amber-400/65 bg-amber-950/35 px-4 py-3 text-xs text-amber-200">
+            <span className="flex items-center gap-2">
+              <AlertCircle className="h-4 w-4 shrink-0 text-amber-400" />
+              <span>
+                <strong>Inventory Low — Auto-Resume Standby:</strong> Next paid order{' '}
+                <strong>{nextQueuedOrder.order_code}</strong> needs{' '}
+                <strong>{nextQueuedOrder.pack_label}</strong>, available sender balance is{' '}
+                <strong>{formatNaira(totalAvailableBalance)}</strong>. Top up your LagosLife
+                sender account (or connect another sender) — Auto-Disburse checks every 10s and
+                will resume automatically!
+              </span>
+            </span>
+          </div>
+        )}
+
         {visibleOrders.length === 0 ? (
           <p className="mt-5 font-body text-sm text-brand-muted">
-            No money pack orders in this view.
+            {filterMode === 'pending'
+              ? 'No paid orders waiting right now. Verified Flutterwave & Wallet payments auto-queue and send automatically here.'
+              : 'No money pack orders in this view.'}
           </p>
         ) : (
           <div className="mt-5 space-y-3">
             {visibleOrders.map((order) => {
-              const isActionable =
-                order.status === 'awaiting_payment' ||
-                order.status === 'payment_submitted' ||
-                order.status === 'paid_queued' ||
-                order.status === 'sending';
+              const isManualReceipt = order.status === 'payment_submitted';
+              const isPaidQueued = order.status === 'paid_queued';
+              const isSending = order.status === 'sending';
+              const isUnpaid = order.status === 'awaiting_payment';
+              const isActionable = isManualReceipt || isPaidQueued || isSending;
               const queuePos = queuePositionByOrderId[order.id];
               const dispatches = dispatchesByOrder[order.id] ?? [];
               const splitPreview = isActionable
@@ -2056,7 +2115,59 @@ export function AdminMoneyPacksPanel() {
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2">
-                      {isActionable && (
+                      {isUnpaid && (
+                        <>
+                          <span className="border hairline-border bg-brand-charcoal px-2.5 py-1.5 font-heading text-[0.62rem] tracking-[0.14em] text-brand-muted uppercase">
+                            Not Paid Yet &mdash; No Action Needed
+                          </span>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            disabled={busyOrderId === order.id}
+                            onClick={() => void handleManualStatus(order, 'rejected')}
+                          >
+                            Dismiss
+                          </Button>
+                        </>
+                      )}
+
+                      {isPaidQueued && autoDisburse && (
+                        <>
+                          <span className="inline-flex items-center gap-1.5 border border-emerald-400/50 bg-emerald-500/15 px-3 py-1.5 font-heading text-[0.64rem] font-semibold tracking-[0.14em] text-emerald-200 uppercase">
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            Auto-Sending Next (Queue #{queuePos ?? 1})
+                          </span>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            disabled={busyOrderId === order.id}
+                            onClick={() => void handleApproveAndSend(order, { isAuto: true })}
+                          >
+                            <Send className="h-3.5 w-3.5" />
+                            Send Now
+                          </Button>
+                        </>
+                      )}
+
+                      {isSending && (
+                        <>
+                          <span className="inline-flex items-center gap-1.5 border border-brand-gold/50 bg-brand-gold/15 px-3 py-1.5 font-heading text-[0.64rem] font-semibold tracking-[0.14em] text-brand-gold uppercase">
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            Delivering Automatically...
+                          </span>
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            disabled={busyOrderId === order.id}
+                            onClick={() => void handleManualStatus(order, 'completed')}
+                          >
+                            <CheckCircle2 className="h-3.5 w-3.5" />
+                            Mark Done
+                          </Button>
+                        </>
+                      )}
+
+                      {(isManualReceipt || (isPaidQueued && !autoDisburse)) && (
                         <>
                           {confirmOrder?.id === order.id ? (
                             <div className="w-full space-y-2 border border-brand-gold bg-brand-gold/10 p-3 sm:w-auto">
@@ -2111,7 +2222,7 @@ export function AdminMoneyPacksPanel() {
                               }}
                             >
                               <Send className="h-3.5 w-3.5" />
-                              Approve &amp; Send Now
+                              {isPaidQueued ? 'Send Now' : 'Verify Receipt & Send'}
                             </Button>
                           )}
 
