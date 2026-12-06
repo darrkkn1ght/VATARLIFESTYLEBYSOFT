@@ -50,8 +50,10 @@ import {
   formatJobReceiptReference,
   formatNaira,
   loginLagosLife,
+  resendLagosLife2FA,
   sendSingleTransfer,
   TREASURY_TOKEN_STORAGE_KEY,
+  verifyLagosLife2FA,
   type TreasuryAccount,
 } from '@/features/treasury/services/treasuryService';
 import type {
@@ -104,6 +106,13 @@ export function ExchangePage() {
   const [llUserInput, setLlUserInput] = useState('');
   const [llPassInput, setLlPassInput] = useState('');
   const [connectingLl, setConnectingLl] = useState(false);
+  const [llTwoFactor, setLlTwoFactor] = useState<{
+    challenge: string;
+    method?: string;
+    to?: string;
+    hint?: string;
+  } | null>(null);
+  const [llTwoFactorCode, setLlTwoFactorCode] = useState('');
 
   // Wallet Top-Up & Withdrawal state
   const [depositAmount, setDepositAmount] = useState('5000');
@@ -305,21 +314,51 @@ export function ExchangePage() {
     e.preventDefault();
     setConnectingLl(true);
     setError(null);
+    setFeedback(null);
     try {
       const res = await loginLagosLife(llUserInput.trim().replace(/^@/, ''), llPassInput);
-      if (!res.ok || !res.data.token || !res.data.account) {
-        setError(
-          res.data.error ||
-            'Could not connect LagosLife account (if 2FA is active, connect first on the Treasury page).',
-        );
+      if (res.data.twoFactorRequired && res.data.challenge) {
+        setLlTwoFactor({
+          challenge: res.data.challenge,
+          method: res.data.method,
+          to: res.data.to,
+          hint: res.data.error,
+        });
+        setLlTwoFactorCode('');
+      } else if (!res.ok || !res.data.token || !res.data.account) {
+        setError(res.data.error || 'Could not connect LagosLife account.');
       } else {
         localStorage.setItem(TREASURY_TOKEN_STORAGE_KEY, res.data.token);
         setLlToken(res.data.token);
         setLlAccount(res.data.account);
         setLlPassInput('');
+        setLlTwoFactor(null);
       }
     } catch {
       setError('Could not reach LagosLife transfer engine.');
+    }
+    setConnectingLl(false);
+  };
+
+  const handleVerifyLagosLife2FA = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!llTwoFactor || !llTwoFactorCode.trim()) return;
+    setConnectingLl(true);
+    setError(null);
+    try {
+      const res = await verifyLagosLife2FA(llTwoFactor.challenge, llTwoFactorCode.trim());
+      if (!res.ok || !res.data.token || !res.data.account) {
+        setError(res.data.error || 'Invalid 2FA code. Please check and try again.');
+      } else {
+        localStorage.setItem(TREASURY_TOKEN_STORAGE_KEY, res.data.token);
+        setLlToken(res.data.token);
+        setLlAccount(res.data.account);
+        setLlPassInput('');
+        setLlTwoFactor(null);
+        setLlTwoFactorCode('');
+      }
+    } catch {
+      setError('Could not verify 2FA code. Please try again.');
     }
     setConnectingLl(false);
   };
@@ -922,37 +961,100 @@ export function ExchangePage() {
                     the next buyback window!
                   </div>
                 ) : !llAccount ? (
-                  <form onSubmit={(e) => void handleConnectLagosLife(e)} className="space-y-3 border hairline-border bg-brand-black p-4">
-                    <p className="font-heading text-xs font-semibold text-brand-gold uppercase">
-                      Step 1: Connect Account to Send Currency
-                    </p>
-                    <p className="text-[11px] text-brand-muted">
-                      Connect your LagosLife credentials so the site verifies your transfer to{' '}
-                      <strong className="text-brand-cream">
-                        @{market.collectorUsername}
-                      </strong>{' '}
-                      automatically.
-                    </p>
-                    <input
-                      type="text"
-                      required
-                      value={llUserInput}
-                      onChange={(e) => setLlUserInput(e.target.value)}
-                      placeholder="LagosLife @username"
-                      className="w-full border hairline-border bg-brand-charcoal px-3 py-2 text-xs text-brand-white"
-                    />
-                    <input
-                      type="password"
-                      required
-                      value={llPassInput}
-                      onChange={(e) => setLlPassInput(e.target.value)}
-                      placeholder="Password"
-                      className="w-full border hairline-border bg-brand-charcoal px-3 py-2 text-xs text-brand-white"
-                    />
-                    <Button type="submit" variant="primary" size="sm" className="w-full" disabled={connectingLl}>
-                      {connectingLl ? 'Connecting...' : 'Connect & Authenticate'}
-                    </Button>
-                  </form>
+                  llTwoFactor ? (
+                    <form
+                      onSubmit={(e) => void handleVerifyLagosLife2FA(e)}
+                      className="space-y-3 border border-brand-gold/50 bg-brand-black p-4"
+                    >
+                      <p className="font-heading text-xs font-semibold text-brand-gold uppercase">
+                        Step 1B: Enter 6-Digit 2FA Code
+                      </p>
+                      <p className="text-[11px] text-brand-cream">
+                        {llTwoFactor.hint ||
+                          (llTwoFactor.method === 'email'
+                            ? `Enter the 6-digit code sent to ${llTwoFactor.to || 'your email'}.`
+                            : 'Type the 6-digit code from your authenticator app.')}
+                      </p>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        autoComplete="one-time-code"
+                        required
+                        maxLength={10}
+                        value={llTwoFactorCode}
+                        onChange={(e) => setLlTwoFactorCode(e.target.value)}
+                        placeholder="Enter 6-digit 2FA code"
+                        className="w-full border hairline-border bg-brand-charcoal px-3 py-2.5 text-center font-mono text-sm tracking-[0.25em] text-brand-white focus:border-brand-gold focus:outline-none"
+                      />
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Button
+                          type="submit"
+                          variant="primary"
+                          size="sm"
+                          className="flex-1"
+                          disabled={connectingLl}
+                        >
+                          {connectingLl ? 'Verifying...' : 'Verify & Connect'}
+                        </Button>
+                        {llTwoFactor.method === 'email' && (
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            size="sm"
+                            onClick={() => {
+                              void resendLagosLife2FA(llTwoFactor.challenge);
+                              setFeedback('2FA code resent to your email.');
+                            }}
+                          >
+                            Resend
+                          </Button>
+                        )}
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => {
+                            setLlTwoFactor(null);
+                            setLlTwoFactorCode('');
+                          }}
+                        >
+                          Back
+                        </Button>
+                      </div>
+                    </form>
+                  ) : (
+                    <form onSubmit={(e) => void handleConnectLagosLife(e)} className="space-y-3 border hairline-border bg-brand-black p-4">
+                      <p className="font-heading text-xs font-semibold text-brand-gold uppercase">
+                        Step 1: Connect Account to Send Currency
+                      </p>
+                      <p className="text-[11px] text-brand-muted">
+                        Connect your LagosLife credentials so the site verifies your transfer to{' '}
+                        <strong className="text-brand-cream">
+                          @{market.collectorUsername}
+                        </strong>{' '}
+                        automatically.
+                      </p>
+                      <input
+                        type="text"
+                        required
+                        value={llUserInput}
+                        onChange={(e) => setLlUserInput(e.target.value)}
+                        placeholder="LagosLife @username"
+                        className="w-full border hairline-border bg-brand-charcoal px-3 py-2 text-xs text-brand-white"
+                      />
+                      <input
+                        type="password"
+                        required
+                        value={llPassInput}
+                        onChange={(e) => setLlPassInput(e.target.value)}
+                        placeholder="Password"
+                        className="w-full border hairline-border bg-brand-charcoal px-3 py-2 text-xs text-brand-white"
+                      />
+                      <Button type="submit" variant="primary" size="sm" className="w-full" disabled={connectingLl}>
+                        {connectingLl ? 'Connecting...' : 'Connect & Authenticate'}
+                      </Button>
+                    </form>
+                  )
                 ) : (
                   <form onSubmit={(e) => void handleExecuteSellOrder(e)} className="space-y-3.5">
                     <div className="flex items-center justify-between border border-emerald-500/35 bg-brand-black px-3 py-2 text-xs">
