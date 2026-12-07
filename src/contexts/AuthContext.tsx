@@ -35,7 +35,7 @@ import type {
 
 export const AuthContext = createContext<AuthContextValue | null>(null);
 
-const FOCUS_REVALIDATION_MIN_INTERVAL_MS = 15_000;
+const FOCUS_REVALIDATION_MIN_INTERVAL_MS = 120_000;
 
 interface AuthProviderProps {
   children: ReactNode;
@@ -70,6 +70,25 @@ export function AuthProvider({ children }: AuthProviderProps) {
     const account = await fetchUserAccountData(userId);
 
     if (!isMountedRef.current || requestId !== requestSeqRef.current) {
+      return;
+    }
+
+    const isSameLoadedUser = loadedUserIdRef.current === userId;
+    const failedSources = new Set(account.error?.sources ?? []);
+
+    // On background tab return (mobile Safari/Chrome), transient network or token-refresh
+    // hiccups can cause fetchUserAccountData to fail briefly. Never wipe an already-loaded
+    // user's profile/membership/roles on a transient error — that kicks them out!
+    if (isSameLoadedUser && failedSources.size > 0) {
+      if (!failedSources.has('profiles') && account.profile !== null) {
+        setProfile(account.profile);
+      }
+      if (!failedSources.has('memberships') && account.membership !== null) {
+        setMembership(account.membership);
+      }
+      if (!failedSources.has('user_roles')) {
+        setRoles(account.roles);
+      }
       return;
     }
 
@@ -149,21 +168,29 @@ export function AuthProvider({ children }: AuthProviderProps) {
   }, [loadAccountData, clearAccountState]);
 
   // Re-evaluate membership & role authorization when the tab regains focus
-  // so suspended/rejected users or revoked admins lose access promptly.
+  // (with a short delay so mobile browsers finish reconnecting network/JWT first).
   useEffect(() => {
     if (!user) return;
+    let timerId: number | null = null;
 
     const revalidateIfStale = () => {
       if (document.visibilityState === 'hidden') return;
       if (Date.now() - lastFetchedAtRef.current < FOCUS_REVALIDATION_MIN_INTERVAL_MS) {
         return;
       }
-      void loadAccountData(user.id);
+      if (timerId !== null) window.clearTimeout(timerId);
+      timerId = window.setTimeout(() => {
+        timerId = null;
+        if (document.visibilityState !== 'hidden') {
+          void loadAccountData(user.id);
+        }
+      }, 800);
     };
 
     window.addEventListener('focus', revalidateIfStale);
     document.addEventListener('visibilitychange', revalidateIfStale);
     return () => {
+      if (timerId !== null) window.clearTimeout(timerId);
       window.removeEventListener('focus', revalidateIfStale);
       document.removeEventListener('visibilitychange', revalidateIfStale);
     };
