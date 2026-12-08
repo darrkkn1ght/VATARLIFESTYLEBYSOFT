@@ -175,6 +175,7 @@ export function AdminMoneyPacksPanel() {
     Record<string, PipelineDispatchItem[]>
   >({});
   const [twoStepCodes, setTwoStepCodes] = useState<Record<string, string>>({});
+  const [submittingCodeKey, setSubmittingCodeKey] = useState<string | null>(null);
 
   // Filter: active auto-queue vs unpaid checkouts vs all history
   const [filterMode, setFilterMode] = useState<'pending' | 'unpaid' | 'all'>('pending');
@@ -344,12 +345,17 @@ export function AdminMoneyPacksPanel() {
     }
   }, [hasRunningPipelineJob]);
 
+  const sendersRef = useRef<LiveSenderAccount[]>(senders);
+  useEffect(() => {
+    sendersRef.current = senders;
+  }, [senders]);
+
   // Silently poll sender jobs every 3s while running or paused
   useEffect(() => {
     if (!hasActivePipelineJob) return;
     let active = true;
     const timer = window.setInterval(() => {
-      void refreshAllLiveSenders().then((live) => {
+      void refreshAllLiveSenders(sendersRef.current).then((live) => {
         if (active) setSenders(live);
       });
     }, 3_000);
@@ -358,6 +364,21 @@ export function AdminMoneyPacksPanel() {
       window.clearInterval(timer);
     };
   }, [hasActivePipelineJob]);
+
+  // 4-minute keep-alive ping while Admin tab is open so transfer engine stays warm
+  useEffect(() => {
+    if (senders.length === 0) return;
+    let active = true;
+    const timer = window.setInterval(() => {
+      void refreshAllLiveSenders(sendersRef.current).then((live) => {
+        if (active) setSenders(live);
+      });
+    }, 240_000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [senders.length]);
 
   const handleChangeDispatchMode = (nextMode: SenderDispatchMode) => {
     saveDispatchMode(nextMode);
@@ -529,21 +550,29 @@ export function AdminMoneyPacksPanel() {
   const handleResumeLiveJobCode = async (sender: LiveSenderAccount, job: TreasuryJob) => {
     const key = `live:${sender.user}:${job.id}`;
     const code = (twoStepCodes[key] || '').trim();
-    if (!code) return;
-    const res = await submitTransferTwoStep(sender.token, job.id, code);
+    if (!code || submittingCodeKey === key) return;
+
+    const statusUpper = String(job.status || '').toUpperCase();
+    const effectiveType: 'pin' | '2fa' =
+      job.twoStepType === 'pin' || statusUpper === 'WAITING_PIN' ? 'pin' : '2fa';
+
+    setSubmittingCodeKey(key);
+    const res = await submitTransferTwoStep(sender.token, job.id, code, effectiveType);
+    setSubmittingCodeKey(null);
+
     if (res.ok) {
-      if (job.twoStepType === 'pin') {
+      if (effectiveType === 'pin') {
         updateStoredSenderPin(sender.user, code);
       }
       setTwoStepCodes((prev) => ({ ...prev, [key]: '' }));
       setBanner({
         type: 'success',
         text:
-          job.twoStepType === 'pin'
+          effectiveType === 'pin'
             ? `PIN verified and saved for @${sender.user} — resuming remaining ${formatNaira(job.remaining)}!`
             : `2FA code verified for @${sender.user} — resuming remaining ${formatNaira(job.remaining)}!`,
       });
-      const refreshed = await refreshAllLiveSenders();
+      const refreshed = await refreshAllLiveSenders(senders);
       setSenders(refreshed);
     } else {
       setBanner({ type: 'error', text: res.data.error || 'Invalid PIN/2FA code.' });
@@ -1303,9 +1332,12 @@ export function AdminMoneyPacksPanel() {
                     <Button
                       variant="primary"
                       size="sm"
+                      disabled={submittingCodeKey === codeKey}
                       onClick={() => void handleResumeLiveJobCode(sender, job)}
                     >
-                      Verify &amp; Deliver Remaining {formatNaira(remaining)}
+                      {submittingCodeKey === codeKey
+                        ? 'Verifying...'
+                        : `Verify & Deliver Remaining ${formatNaira(remaining)}`}
                     </Button>
                   </div>
                 )}
@@ -1933,8 +1965,9 @@ export function AdminMoneyPacksPanel() {
                     </div>
                   )}
 
-                  {/* Inline PIN / 2FA Resume */}
-                  {needsCodeInput && (
+                  {/* Inline PIN / 2FA Resume (only if not already shown in top Action Required banner) */}
+                  {needsCodeInput &&
+                    !pausedIncompleteJobs.some((p) => p.job.id === job.id) && (
                     <div className="mt-3 flex flex-wrap items-center gap-2 border-t hairline-border pt-3 text-xs">
                       <KeyRound className="h-3.5 w-3.5 text-brand-gold" />
                       <span className="text-brand-cream">
@@ -1960,9 +1993,10 @@ export function AdminMoneyPacksPanel() {
                       <Button
                         variant="primary"
                         size="sm"
+                        disabled={submittingCodeKey === codeKey}
                         onClick={() => void handleResumeLiveJobCode(sender, job)}
                       >
-                        Verify &amp; Resume
+                        {submittingCodeKey === codeKey ? 'Verifying...' : 'Verify & Resume'}
                       </Button>
                     </div>
                   )}

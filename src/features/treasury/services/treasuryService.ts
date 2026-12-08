@@ -342,12 +342,21 @@ export function startScheduledTransferNow(token: string, jobId: string) {
   );
 }
 
-export function submitTransferTwoStep(token: string, jobId: string, code: string) {
+export function submitTransferTwoStep(
+  token: string,
+  jobId: string,
+  code: string,
+  twoStepType?: 'pin' | '2fa' | string,
+) {
+  const isPin = twoStepType === 'pin';
+  const payload = isPin
+    ? { jobId, pin: code }
+    : { jobId, twoStepCode: code, code };
   return requestJson<{ success?: boolean; job?: TreasuryJob }>(
     '/api/client/resume',
     {
       method: 'POST',
-      body: JSON.stringify({ jobId, pin: code, twoStepCode: code }),
+      body: JSON.stringify(payload),
     },
     token,
   );

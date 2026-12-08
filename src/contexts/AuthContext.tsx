@@ -121,15 +121,23 @@ export function AuthProvider({ children }: AuthProviderProps) {
       }
 
       const nextUser = nextSession?.user ?? null;
-      setSession(nextSession);
-      setUser(nextUser);
 
+      // Only clear an already-loaded user on an explicit SIGNED_OUT (or cold INITIAL_SESSION).
+      // Prevents transient mobile wake-up / token-refresh blips from logging the user out!
       if (!nextUser) {
+        if (event !== 'SIGNED_OUT' && loadedUserIdRef.current !== null) {
+          return;
+        }
+        setSession(null);
+        setUser(null);
         requestSeqRef.current += 1;
         clearAccountState();
         setIsLoading(false);
         return;
       }
+
+      setSession(nextSession);
+      setUser(nextUser);
 
       const alreadyLoadedSameUser = loadedUserIdRef.current === nextUser.id;
 

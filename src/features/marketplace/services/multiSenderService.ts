@@ -142,28 +142,56 @@ export async function removeStoredSender(senderUser: string): Promise<StoredSend
   return updated;
 }
 
-export async function refreshAllLiveSenders(): Promise<LiveSenderAccount[]> {
+export async function refreshAllLiveSenders(
+  previousSenders?: LiveSenderAccount[],
+): Promise<LiveSenderAccount[]> {
   const stored = loadStoredSenders();
   if (stored.length === 0) return [];
 
+  const prevByUser = new Map<string, LiveSenderAccount>(
+    (previousSenders ?? []).map((s) => [s.user.toLowerCase(), s]),
+  );
+
   const results = await Promise.all(
     stored.map(async (sender): Promise<LiveSenderAccount> => {
-      try {
-        const res = await fetchTreasuryStatus(sender.token);
-        if (res.ok && res.data.account) {
-          return {
-            ...sender,
-            id: res.data.account.uid || sender.id,
-            user: (res.data.account.user || sender.user).replace(/^@/, ''),
-            name: res.data.account.name || sender.name,
-            money: Number(res.data.account.money || 0),
-            jobs: res.data.jobs || [],
-            online: true,
-          };
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          const res = await fetchTreasuryStatus(sender.token);
+          if (res.ok && res.data.account) {
+            return {
+              ...sender,
+              id: res.data.account.uid || sender.id,
+              user: (res.data.account.user || sender.user).replace(/^@/, ''),
+              name: res.data.account.name || sender.name,
+              money: Number(res.data.account.money || 0),
+              jobs: res.data.jobs || [],
+              online: true,
+            };
+          }
+          // Only treat explicit 401/403 from server as genuinely expired session
+          if (res.status === 401 || res.status === 403) {
+            return {
+              ...sender,
+              money: 0,
+              jobs: [],
+              online: false,
+            };
+          }
+        } catch {
+          // Transient mobile network / wake-up hiccup — retry once below
         }
-      } catch {
-        // Network error or expired session
+        if (attempt === 0) {
+          await new Promise((r) => window.setTimeout(r, 1500));
+        }
       }
+
+      // If both attempts hit transient network/5xx errors, preserve last known online state
+      // instead of falsely flashing "Session expired" when mobile wakes from background.
+      const prev = prevByUser.get(sender.user.toLowerCase());
+      if (prev && prev.online) {
+        return prev;
+      }
+
       return {
         ...sender,
         money: 0,
