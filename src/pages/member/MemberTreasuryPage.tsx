@@ -2,8 +2,6 @@ import { useCallback, useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   Clock,
-  Copy,
-  Heart,
   KeyRound,
   LogOut,
   Play,
@@ -80,7 +78,6 @@ const BULK_CHIPS = [
   { label: '500B', value: '500B' },
 ];
 
-const DONATE_CHIPS = ['10B', '50B', '100B', '500B'];
 const TRANSFER_COOLDOWN_MS = 60_000; // 1-minute cooldown between transfers
 const COOLDOWN_STORAGE_KEY = 'vatar_treasury_cooldown_until';
 
@@ -183,11 +180,6 @@ export function MemberTreasuryPage() {
 
   // Per-job inline PIN/2FA inputs
   const [jobCodes, setJobCodes] = useState<Record<string, string>>({});
-
-  // Donate modal state (VLC-style voluntary tip to @milespete)
-  const [donateOpen, setDonateOpen] = useState(false);
-  const [donateAmount, setDonateAmount] = useState('');
-  const [donateSending, setDonateSending] = useState(false);
 
   const notify = (text: string, type: 'success' | 'error' | 'info' = 'info') => {
     setStatusMessage({ text, type });
@@ -591,38 +583,6 @@ export function MemberTreasuryPage() {
     }
   };
 
-  const handleDonateTip = async () => {
-    if (!token) return;
-    const amt = parseNairaAmount(donateAmount);
-    if (amt <= 0) {
-      notify('Enter a valid voluntary tip amount (e.g. 50B).', 'error');
-      return;
-    }
-    setDonateSending(true);
-    try {
-      const res = await sendSingleTransfer(token, {
-        to: 'milespete',
-        amount: amt,
-        pin: singlePin.trim() || bulkPin.trim() || undefined,
-      });
-      if (res.ok) {
-        setDonateAmount('');
-        setDonateOpen(false);
-        notify(`Thank you for tipping ${formatNaira(amt)} to @milespete!`, 'success');
-        await refreshSession();
-      } else {
-        notify(res.data.error || 'Unable to send voluntary tip.', 'error');
-      }
-    } catch (err) {
-      notify((err as Error).message, 'error');
-    } finally {
-      setDonateSending(false);
-    }
-  };
-
-  const isMilespete =
-    (account?.user || '').toLowerCase().replace(/^@/, '') === 'milespete';
-
   return (
     <PageContainer className="py-10 sm:py-14">
       <div className="flex flex-wrap items-end justify-between gap-4">
@@ -631,15 +591,6 @@ export function MemberTreasuryPage() {
           title="VATAR Treasury"
           description="Automated 24/7 LagosLife transfers, bulk distribution, and scheduled settlement — 100% free with zero fees."
         />
-        <Button
-          variant="secondary"
-          size="sm"
-          onClick={() => setDonateOpen(true)}
-          className="inline-flex items-center gap-2"
-        >
-          <Heart className="h-3.5 w-3.5 text-brand-gold" />
-          Donate
-        </Button>
       </div>
 
       {statusMessage && (
@@ -1720,97 +1671,6 @@ export function MemberTreasuryPage() {
                 </Button>
               </div>
             </form>
-          </div>
-        </div>
-      )}
-
-      {/* Voluntary Donate Modal (VLC-style) */}
-      {donateOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4">
-          <div className="w-full max-w-md border hairline-border bg-brand-charcoal p-6">
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <h3 className="font-heading text-lg font-semibold text-brand-gold uppercase">
-                  Support VATAR Treasury
-                </h3>
-                <p className="mt-1 font-body text-xs text-brand-muted">
-                  100% free — zero fees, zero cuts, zero paywalls. If this saves you time, you can
-                  voluntarily tip <strong className="text-brand-white">@milespete</strong> in-game.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setDonateOpen(false)}
-                className="cursor-pointer text-brand-muted hover:text-brand-white"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            <div className="mt-4 flex items-center justify-between border hairline-border bg-brand-black px-3.5 py-2.5">
-              <code className="font-mono text-sm text-brand-gold">@milespete</code>
-              <button
-                type="button"
-                onClick={async () => {
-                  try {
-                    await navigator.clipboard.writeText('milespete');
-                    notify('Copied @milespete to clipboard.', 'success');
-                  } catch {
-                    notify('Handle: @milespete', 'info');
-                  }
-                }}
-                className="inline-flex cursor-pointer items-center gap-1.5 font-body text-xs text-brand-cream hover:text-brand-gold"
-              >
-                <Copy className="h-3.5 w-3.5" />
-                Copy Handle
-              </button>
-            </div>
-
-            {account && !isMilespete && (
-              <div className="mt-5 space-y-3 border-t hairline-border pt-4">
-                <p className="font-body text-xs tracking-[0.12em] text-brand-muted uppercase">
-                  Or Send a Voluntary Tip Now
-                </p>
-                <div className="flex flex-wrap gap-1.5">
-                  {DONATE_CHIPS.map((c) => (
-                    <button
-                      key={c}
-                      type="button"
-                      onClick={() => setDonateAmount(c)}
-                      className="cursor-pointer border hairline-border bg-brand-black px-3 py-1 font-mono text-xs text-brand-cream hover:border-brand-gold hover:text-brand-gold"
-                    >
-                      {c}
-                    </button>
-                  ))}
-                </div>
-                <input
-                  type="text"
-                  value={donateAmount}
-                  onChange={(e) => setDonateAmount(e.target.value)}
-                  placeholder="Custom tip (e.g. 50B, 100B)"
-                  className="w-full border hairline-border bg-brand-black px-3.5 py-2 font-mono text-sm text-brand-white focus:border-brand-gold focus:outline-none"
-                />
-                <Button
-                  type="button"
-                  disabled={donateSending}
-                  onClick={() => void handleDonateTip()}
-                  className="w-full"
-                >
-                  {donateSending ? 'Sending Tip...' : 'Send Voluntary Tip to @milespete'}
-                </Button>
-              </div>
-            )}
-
-            <div className="mt-4">
-              <Button
-                type="button"
-                variant="secondary"
-                className="w-full"
-                onClick={() => setDonateOpen(false)}
-              >
-                Close
-              </Button>
-            </div>
           </div>
         </div>
       )}
