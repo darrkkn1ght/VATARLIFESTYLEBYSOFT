@@ -980,11 +980,28 @@ export function AdminMoneyPacksPanel() {
           .filter((r) => !r.ok)
           .map((r) => `@${r.senderUser}: ${r.error}`)
           .join('; ');
-        setBanner({ type: 'error', text: `Some sends failed: ${failedMsg}` });
+        const anyLegStarted = results.some((r) => r.ok);
+        if (!anyLegStarted && order.payment_verified) {
+          // Revert back to paid_queued so a failed start NEVER leaves the order stuck in `sending`!
+          const revertRes = await adminUpdateMoneyPackOrder({
+            orderId: order.id,
+            nextStatus: 'paid_queued',
+            adminNote: `Send failed (${failedMsg || 'transfer engine error'}) — returned to queue.`,
+          });
+          if (revertRes.order) {
+            setOrders((prev) =>
+              prev.map((o) => (o.id === order.id ? { ...o, ...revertRes.order! } : o)),
+            );
+          }
+        }
+        setBanner({
+          type: 'error',
+          text: `Send failed for ${order.order_code}: ${failedMsg || 'Check sender connection/balance.'}`,
+        });
       }
 
       setConfirmOrder(null);
-      const refreshed = await refreshAllLiveSenders();
+      const refreshed = await refreshAllLiveSenders(sendersRef.current);
       setSenders(refreshed);
       setBusyOrderId(null);
     },
@@ -2222,6 +2239,15 @@ export function AdminMoneyPacksPanel() {
                             <Loader2 className="h-3.5 w-3.5 animate-spin" />
                             Delivering Automatically...
                           </span>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            disabled={busyOrderId === order.id}
+                            onClick={() => void handleApproveAndSend(order, { isAuto: true })}
+                          >
+                            <Send className="h-3.5 w-3.5" />
+                            Retry Send
+                          </Button>
                           <Button
                             variant="secondary"
                             size="sm"

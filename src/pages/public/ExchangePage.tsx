@@ -162,7 +162,19 @@ export function ExchangePage() {
     const unsub = subscribeToRateHistory(() => {
       void loadExchangeData();
     });
-    return unsub;
+    // Fallback 15s live market sync so chart always moves automatically even if Realtime sleeps
+    const poll = window.setInterval(() => {
+      void Promise.all([fetchLiveMarketOverview(), fetchRateHistory(120)]).then(
+        ([mRes, tRes]) => {
+          setMarket(mRes);
+          setTicks(tRes);
+        },
+      );
+    }, 15_000);
+    return () => {
+      window.clearInterval(poll);
+      unsub();
+    };
   }, [loadExchangeData]);
 
   useEffect(() => {

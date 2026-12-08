@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { TrendingDown, TrendingUp } from 'lucide-react';
 import type { CurrencyRateTickRecord } from '@/lib/supabase/database.types';
 import { cn } from '@/lib/utilities/cn';
@@ -26,6 +26,26 @@ export function CurrencyPriceChart({
 }: CurrencyPriceChartProps) {
   const [range, setRange] = useState<TimeRange>('24H');
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  const [liveClock, setLiveClock] = useState(() =>
+    new Date().toLocaleTimeString(undefined, {
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+    }),
+  );
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setLiveClock(
+        new Date().toLocaleTimeString(undefined, {
+          hour: '2-digit',
+          minute: '2-digit',
+          second: '2-digit',
+        }),
+      );
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   const filteredTicks = useMemo(() => {
     const now = Date.now();
@@ -68,11 +88,10 @@ export function CurrencyPriceChart({
     return list;
   }, [currentBuyRate, currentSellRate, open24h, range, ticks]);
 
-  const changeNgn = currentBuyRate - (open24h || filteredTicks[0].buy_rate_1t);
-  const changePct =
-    (open24h || filteredTicks[0].buy_rate_1t) > 0
-      ? (changeNgn / (open24h || filteredTicks[0].buy_rate_1t)) * 100
-      : 0;
+  const rangeOpen =
+    filteredTicks[0]?.buy_rate_1t ?? open24h ?? currentBuyRate;
+  const changeNgn = currentBuyRate - rangeOpen;
+  const changePct = rangeOpen > 0 ? (changeNgn / rangeOpen) * 100 : 0;
   const isPositive = changeNgn >= 0;
 
   const width = 760;
@@ -128,10 +147,16 @@ export function CurrencyPriceChart({
       {/* Market Ticker Top Row */}
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <span className="inline-flex items-center gap-1.5 font-heading text-[11px] font-semibold tracking-[0.2em] text-brand-gold uppercase">
-              <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-400" />
+              <span className="relative flex h-2 w-2">
+                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
+                <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-400" />
+              </span>
               LLN / NGN Live Index (1 Trillion)
+            </span>
+            <span className="border hairline-border bg-brand-black px-1.5 py-0.5 font-mono text-[10px] text-emerald-300">
+              LIVE &bull; {liveClock}
             </span>
           </div>
 
